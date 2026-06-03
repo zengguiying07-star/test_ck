@@ -1,0 +1,43 @@
+{
+  "page_view": {
+    "url": "/api/track/page_view",
+    "params": {
+      "event_name": "page_view",
+      "page_name": "HomeScreen",
+      "user_id": "123456",
+      "device_platform": "android",
+      "app_version": "3.28.0",
+      "timestamp": 1717334400000,
+      "extra": {
+        "duration": 15000,
+        "referrer": "push_notification"
+      }
+    }
+  },
+  "button_click": {
+    "url": "/api/track/event",
+    "params": {
+      "event_name": "button_click",
+      "button_id": "btn_send_message",
+      "page_name": "ChatScreen",
+      "user_id": "123456",
+      "device_platform": "android",
+      "app_version": "3.28.0",
+      "timestamp": 1717334405000
+    }
+  },
+  "purchase_complete": {
+    "url": "/api/track/purchase",
+    "params": {
+      "event_name": "purchase_complete",
+      "product_id": "premium_monthly",
+      "price": 9.99,
+      "currency": "USD",
+      "user_id": "123456",
+      "device_platform": "android",
+      "app_version": "3.28.0",
+      "timestamp": 1717334500000,
+      "order_id": "ORD-2024-001"
+    }
+  }
+}

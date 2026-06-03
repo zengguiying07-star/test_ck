@@ -1,0 +1,44 @@
+{
+  "skill_name": "mobile-tracking-validator",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "帮我对比一下 Android 和 iOS 的埋点数据。Android 的数据在 evals/files/android_tracking.json，iOS 的数据在 evals/files/ios_tracking.json。找出两个平台埋点参数的差异，生成逐事件对比报告。",
+      "expected_output": "逐事件对比报告，指出 button_click 的参数名不一致（button_id vs buttonId）、page_view 的 extra.referrer 仅 Android 有、purchase_complete 的 price 类型不一致（number vs string）、screen_rotate 仅 iOS 有",
+      "files": ["evals/files/android_tracking.json", "evals/files/ios_tracking.json"],
+      "expectations": [
+        "报告包含 page_view 事件分析，指出 extra.referrer 仅 Android 存在",
+        "报告包含 button_click 事件分析，指出参数名不一致（button_id vs buttonId）",
+        "报告包含 purchase_complete 事件分析，指出 price 类型不一致（number vs string）",
+        "报告包含 screen_rotate 事件，标注为仅 iOS 有",
+        "报告包含概览统计（事件总数、匹配数、差异数）"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "我有两份埋点抓包数据（android_tracking.json 和 ios_tracking.json）和一份埋点文档（tracking_doc.md），都在 evals/files/ 目录下。帮我验证实际埋点和文档是否一致，对比两个平台的差异。",
+      "expected_output": "完整的埋点验证报告，包含文档合规性检查：button_click 的 iOS 用 buttonId 不符合文档要求的 button_id、purchase_complete 的 iOS price 为 string 不符合文档要求的 number、login 事件两个平台均未上报、screen_rotate 为未文档化的事件",
+      "files": ["evals/files/android_tracking.json", "evals/files/ios_tracking.json", "evals/files/tracking_doc.md"],
+      "expectations": [
+        "指出 button_click 的 iOS 参数名不符合文档（buttonId 应为 button_id）",
+        "指出 purchase_complete 的 iOS price 类型不符合文档（string 应为 number）",
+        "指出 login 事件文档定义但两个平台均未上报",
+        "指出 screen_rotate 事件未在文档中定义",
+        "包含文档合规性总结（定义事件数、实际上报数、合规率）"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "帮我分析一下这份埋点数据的问题。我只抓了 iOS 端的（ios_tracking.json），Android 的还没抓。但我已经有埋点文档了（tracking_doc.md）。先帮我看看 iOS 本身和文档有哪些不一致的地方。文件都在 evals/files/ 下。",
+      "expected_output": "iOS 单平台与文档的对比分析：指出 button_click 参数名问题、purchase_complete 类型问题、login 事件未上报、screen_rotate 为文档外事件、page_view 缺少 extra.referrer",
+      "files": ["evals/files/ios_tracking.json", "evals/files/tracking_doc.md"],
+      "expectations": [
+        "指出 button_click 的 buttonId 不符合文档要求的 button_id",
+        "指出 purchase_complete 的 price 为 string 类型，文档要求 number",
+        "指出 login 事件未在 iOS 数据中出现",
+        "指出 screen_rotate 为文档外事件",
+        "说明这只是 iOS 单平台分析，待 Android 数据后可做完整对比"
+      ]
+    }
+  ]
+}

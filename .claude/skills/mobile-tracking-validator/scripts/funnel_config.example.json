@@ -1,0 +1,12 @@
+{
+  "funnels": [
+    {
+      "name": "直播间漏斗",
+      "steps": ["room_cover_show", "room_enter", "room_leave"]
+    },
+    {
+      "name": "首页曝光漏斗",
+      "steps": ["refresh", "banner_show", "banner_auto_slide"]
+    }
+  ]
+}

@@ -1,0 +1,53 @@
+{
+  "page_view": {
+    "url": "/api/track/page_view",
+    "params": {
+      "event_name": "page_view",
+      "page_name": "HomeScreen",
+      "user_id": "789012",
+      "device_platform": "ios",
+      "app_version": "3.28.0",
+      "timestamp": 1717334500000,
+      "extra": {
+        "duration": 12000
+      }
+    }
+  },
+  "button_click": {
+    "url": "/api/track/event",
+    "params": {
+      "event_name": "button_click",
+      "buttonId": "btn_send_message",
+      "page_name": "ChatScreen",
+      "user_id": "789012",
+      "device_platform": "ios",
+      "app_version": "3.28.0",
+      "timestamp": 1717334510000
+    }
+  },
+  "purchase_complete": {
+    "url": "/api/track/purchase",
+    "params": {
+      "event_name": "purchase_complete",
+      "product_id": "premium_monthly",
+      "price": "9.99",
+      "currency": "USD",
+      "user_id": "789012",
+      "device_platform": "ios",
+      "app_version": "3.28.0",
+      "timestamp": 1717334600000,
+      "order_id": "ORD-2024-002"
+    }
+  },
+  "screen_rotate": {
+    "url": "/api/track/event",
+    "params": {
+      "event_name": "screen_rotate",
+      "orientation": "landscape",
+      "user_id": "789012",
+      "device_platform": "ios",
+      "app_version": "3.28.0",
+      "timestamp": 1717334700000
+    }
+  }
+}
