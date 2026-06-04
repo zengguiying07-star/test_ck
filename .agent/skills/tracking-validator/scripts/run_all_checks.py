@@ -2,9 +2,9 @@
 """Orchestrator: run all validation checks on a capture session and output
 results to the session's reports/ directory.
 
-This script is the single entry point for running all 6 enhanced validation
+This script is the single entry point for running all enhanced validation
 checks after data capture. It auto-detects available data and runs applicable
-checks, skipping those that lack required inputs (e.g., funnel config).
+checks, skipping those that lack required inputs (e.g., funnel config, spec).
 
 Usage:
   python3 run_all_checks.py <capture_file_or_session_dir> [options]
@@ -22,12 +22,18 @@ Examples:
   # Custom timeliness threshold
   python3 run_all_checks.py captures/session/ --timeliness-threshold 60
 
+  # Skip specific checks
+  python3 run_all_checks.py captures/session/ --skip coverage frequency
+
 Output:
   All check results are written as JSON to <session>/reports/:
     - reliability_report.json
     - timeliness_report.json
     - privacy_report.json
-    - sequence_report.json (only if --funnel-config provided)
+    - sequence_report.json (requires funnel config)
+    - coverage_report.json (requires capture_spec.json)
+    - frequency_report.json
+    - integrity_report.json
 """
 
 import argparse
@@ -122,7 +128,7 @@ def main():
     parser.add_argument("--timeliness-threshold", type=int, default=30,
                         help="Timeliness delay threshold in seconds (default: 30)")
     parser.add_argument("--skip", nargs="*", default=[],
-                        help="Checks to skip: reliability, timeliness, privacy, sequence")
+                        help="Checks to skip: reliability, timeliness, privacy, sequence, coverage, frequency, integrity")
     args = parser.parse_args()
 
     # Resolve paths
@@ -230,6 +236,71 @@ def main():
     else:
         checks_summary["sequence"] = {"status": "skip", "reason": "user requested"}
 
+    # 5. Coverage check (requires capture_spec.json)
+    if "coverage" not in skip_set:
+        spec_path = None
+        spec_candidates = [
+            session_dir / "capture_spec.json",
+            session_dir / "raw" / "capture_spec.json",
+        ]
+        for c in spec_candidates:
+            if c.exists():
+                spec_path = c
+                break
+
+        if spec_path:
+            output_path = reports_dir / "coverage_report.json"
+            run_check(
+                "check_coverage.py",
+                [str(input_file), "--spec", str(spec_path), "--output", str(output_path)],
+                "coverage", checks_summary
+            )
+            if output_path.exists():
+                results_manifest["coverage"] = str(output_path)
+        else:
+            print("  [coverage] SKIP — no capture_spec.json found")
+            checks_summary["coverage"] = {"status": "skip", "reason": "no capture_spec.json"}
+    else:
+        checks_summary["coverage"] = {"status": "skip", "reason": "user requested"}
+
+    # 6. Frequency check
+    if "frequency" not in skip_set:
+        output_path = reports_dir / "frequency_report.json"
+        freq_args = [str(input_file), "--output", str(output_path)]
+        rules_path = session_dir / "frequency_rules.json"
+        if rules_path.exists():
+            freq_args.extend(["--rules", str(rules_path)])
+        run_check(
+            "check_frequency.py",
+            freq_args,
+            "frequency", checks_summary
+        )
+        if output_path.exists():
+            results_manifest["frequency"] = str(output_path)
+    else:
+        checks_summary["frequency"] = {"status": "skip", "reason": "user requested"}
+
+    # 7. Data integrity check
+    if "integrity" not in skip_set:
+        output_path = reports_dir / "integrity_report.json"
+        integrity_args = [str(input_file), "--output", str(output_path)]
+        spec_path_for_integrity = None
+        for c in [session_dir / "capture_spec.json", session_dir / "raw" / "capture_spec.json"]:
+            if c.exists():
+                spec_path_for_integrity = c
+                break
+        if spec_path_for_integrity:
+            integrity_args.extend(["--spec", str(spec_path_for_integrity)])
+        run_check(
+            "check_data_integrity.py",
+            integrity_args,
+            "integrity", checks_summary
+        )
+        if output_path.exists():
+            results_manifest["integrity"] = str(output_path)
+    else:
+        checks_summary["integrity"] = {"status": "skip", "reason": "user requested"}
+
     # Write manifest for generate_report.py
     manifest_path = reports_dir / "checks_manifest.json"
     with open(manifest_path, "w") as f:
@@ -250,10 +321,9 @@ def main():
     print(f"Summary:   {summary_path}")
 
     if results_manifest:
-        print(f"\nTo include in report, generate_report.py will auto-detect these files,")
-        print(f"or pass explicitly:")
+        print(f"\nReport artifacts:")
         for check_type, path in results_manifest.items():
-            print(f"  --{check_type} {path}")
+            print(f"  {check_type}: {path}")
 
     # Exit with failure code if any check failed
     if failed > 0:

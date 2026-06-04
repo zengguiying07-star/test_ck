@@ -12,7 +12,7 @@
 | 阶段 | 能力 | 产物 |
 |------|------|------|
 | 抓包 | mitmproxy 插件自动过滤 + 平台识别 + 文档驱动实时覆盖率 | `tracking_output.ndjson` |
-| 验证 | 跨平台对比 · ClickHouse 对账 · 可靠性 · 实时性 · 隐私合规 · 漏斗时序 | `report_bundle.json` |
+| 验证 | 跨平台对比 · ClickHouse 对账 · 可靠性 · 实时性 · 隐私 · 漏斗 · 覆盖率 · 频率 · 完整性 | `report_bundle.json` |
 | 报告 | 聚合所有检查结果，输出结构化 Markdown | `tracking_report.md` |
 
 ## 工作流
@@ -113,7 +113,7 @@ python3 .agent/skills/tracking-report-generator/scripts/generate_report.py \
 │   │       ├── run_pipeline.py         # 端到端编排器
 │   │       ├── compare_tracking.py     # 跨平台对比
 │   │       ├── validate_clickhouse.py  # CH 对账
-│   │       └── check_*.py             # 增强检查 (5 种)
+│   │       └── check_*.py             # 增强检查 (7 种)
 │   └── tracking-report-generator/  # 阶段 3：报告
 │       └── scripts/
 │           └── generate_report.py
@@ -133,6 +133,9 @@ python3 .agent/skills/tracking-report-generator/scripts/generate_report.py \
 | 上报实时性 | clientTs → 服务端接收延迟 | P95 < 30s |
 | 隐私合规 | 手机号/身份证/邮箱/GPS/IP 明文检测 | 0 critical |
 | 漏斗时序 | 事件触发顺序、完成率 | 无断裂 |
+| 触发覆盖率 | spec 定义事件 vs 实际抓包（漏报/误报） | 覆盖率 >= 80% |
+| 上报频率 | 重复上报、防抖违规、频率异常 | 0 duplicates |
+| 数据完整性 | 字段非空、值域、格式、类型一致性 | 0 critical |
 
 ## License
 

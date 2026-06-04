@@ -134,23 +134,34 @@ python3 .agent/skills/tracking-capture/scripts/analyze_doc.py \
 {
   "version": "1.0",
   "source_doc": "kiti-ai-tracking-master.md",
-  "generated_at": "2026-06-04T20:00:00",
-  "target_modules": ["登录注册"],
+  "generated_at": "2026-06-04T20:46:27",
+  "target_modules": ["主界面"],
   "events": [
     {
-      "spm": "kiti.login.register.type",
-      "action_name": "1",
-      "action_label": "register_type_show",
-      "description": "注册渠道选择页面曝光",
+      "spm": "kiti.homepage.home.main",
+      "action_name": "display",
+      "action_num": "1",
+      "action_label": "display",
+      "description": "进入界面并展示",
       "category": "exposure",
-      "fields": {...},
-      "trigger_hint": "进入相关页面触发: 注册渠道选择页面曝光"
+      "trigger_hint": "进入相关页面触发: 进入界面并展示",
+      "fields": {
+        "tab": {"type": "string"},
+        "sub_tab": {"type": "string"},
+        "room_id": {"type": "string"}
+      }
     }
   ],
-  "summary": {"total_events": 17, "by_category": {...}},
+  "summary": {"total_events": 35, "by_category": {"exposure": 9, "click": 20, "other": 6}},
   "common_fields": ["spm", "traceId", "uid", "platform", "action_name"]
 }
 ```
+
+**字段说明**：
+- `action_name`：App 实际发送的值（有英文标签时用标签如 `display`，否则用数字如 `"20"`）
+- `action_num`：文档中的原始编号（仅作参考）
+- `fields`：从模块级提取的字段定义，同一模块下所有事件共享
+- `category`：自动推断的事件类别（`exposure` / `click` / `slide` / `result` / `other`）
 
 ---
 
@@ -190,6 +201,7 @@ mitmdump -p 8080 \
 | `tracking_report_type` | （可选）只抓某类：`business`（reportV2）或 `tech`（reportTech） |
 | `tracking_session` | （可选）指定 session 名，默认自动生成 `YYYY-MM-DD_HHMM` |
 | `tracking_spec` | （可选）capture_spec.json 路径，启用实时覆盖率追踪 |
+| `tracking_spec_filter` | （可选）设为 `true` 时，仅写入 spec 中定义的 SPM 事件，过滤无关噪音 |
 
 **自动目录组织**：当 `tracking_output` 为简单文件名时，addon 自动创建 `captures/<session>/raw/` 并将文件输出到该位置。
 

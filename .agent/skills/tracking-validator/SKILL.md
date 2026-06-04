@@ -202,10 +202,14 @@ python3 .agent/skills/tracking-validator/scripts/run_all_checks.py captures/<ses
 | 上报实时性 | `check_timeliness.py` | `timeliness_report.json` | 延迟 Mean/P95/P99 |
 | 隐私合规 | `check_privacy.py` | `privacy_report.json` | PII 明文扫描 |
 | 漏斗时序 | `check_event_sequence.py` | `sequence_report.json` | 事件时序、漏斗完成率 |
+| 触发覆盖率 | `check_coverage.py` | `coverage_report.json` | 漏报/误报检测（需 capture_spec.json） |
+| 上报频率 | `check_frequency.py` | `frequency_report.json` | 重复上报、防抖、频率异常 |
+| 数据完整性 | `check_data_integrity.py` | `integrity_report.json` | 字段非空、值域、格式、类型一致性 |
 
-- 可靠性、实时性、隐私三项**无需配置**，自动执行
+- 可靠性、实时性、隐私、频率、数据完整性**无需配置**，自动执行
+- 触发覆盖率：需要 `capture_spec.json` 存在（由 tracking-capture 阶段生成），否则自动跳过
 - 漏斗时序：无配置时自动调用 `suggest_funnels.py` 推断
-- 可通过 `--skip reliability,privacy` 跳过特定检查
+- 可通过 `--skip reliability,privacy,coverage` 跳过特定检查
 
 ### 漏斗配置
 
@@ -226,6 +230,70 @@ python3 .agent/skills/tracking-validator/scripts/suggest_funnels.py \
   ]
 }
 ```
+
+### 触发覆盖率检查
+
+基于 `capture_spec.json` 对比实际抓包，检测漏报和误报：
+
+```bash
+python3 .agent/skills/tracking-validator/scripts/check_coverage.py \
+  <capture.ndjson> --spec capture_spec.json [--output report.json] [--threshold 0.8]
+```
+
+检测内容：
+- **漏报**：spec 中定义的事件未在抓包数据中出现
+- **误报/多余**：抓包中出现但 spec 未定义的事件
+- **覆盖率**：已覆盖事件数 / spec 总事件数
+
+判定规则：覆盖率 >= 80% 且无 CRITICAL 漏报 → pass
+
+### 上报频率检查
+
+检测重复上报、防抖失败、频率异常：
+
+```bash
+python3 .agent/skills/tracking-validator/scripts/check_frequency.py \
+  <capture.ndjson> [--rules frequency_rules.json] [--output report.json]
+```
+
+检测内容：
+- **重复上报**：同一 traceId 多次成功上报（非重试）
+- **防抖违规**：click/tap 类事件在短时间窗口（默认 300ms）内重复触发
+- **频率异常**：单事件每秒触发率超过阈值（默认 10/s）
+- **单次约束**：app_launch 等事件每 session 应只触发 1 次
+
+可选 `frequency_rules.json` 自定义规则：
+```json
+{
+  "rules": [
+    {"event": "app_launch", "max_per_session": 1},
+    {"event": "*_click", "debounce_ms": 300},
+    {"event": "*_show", "max_per_second": 10}
+  ]
+}
+```
+
+### 数据完整性检查
+
+字段级深度校验，覆盖异常和边界场景：
+
+```bash
+python3 .agent/skills/tracking-validator/scripts/check_data_integrity.py \
+  <capture.ndjson> [--spec capture_spec.json] [--output report.json]
+```
+
+检测内容：
+
+| 规则类别 | 检查项 |
+|----------|--------|
+| 必填非空 | traceId, action_name 不能为 null/空串 |
+| 推荐字段 | spm, clientTs, uid 缺失时告警 |
+| 时间范围 | clientTs 与抓包时间偏差不超 24h |
+| 数值范围 | duration >= 0, page_index >= 0 |
+| 枚举合法 | platform 值域合法 |
+| 格式规范 | traceId 长度 8-128, 不含空格 |
+| 编码完整 | 无 UTF-8 替换字符, 字符串不超 2000 字符 |
+| 类型一致 | 同字段跨请求类型应一致 |
 
 ---
 
@@ -249,8 +317,12 @@ captures/<session>/
 │   ├── timeliness_report.json
 │   ├── privacy_report.json
 │   ├── sequence_report.json
+│   ├── coverage_report.json
+│   ├── frequency_report.json
+│   ├── integrity_report.json
 │   └── checks_summary.json
 ├── report_bundle.json
+├── capture_spec.json
 └── funnel_config.json
 ```
 
@@ -272,13 +344,20 @@ captures/<session>/
     "timeliness": "reports/timeliness_report.json",
     "privacy": "reports/privacy_report.json",
     "sequence": "reports/sequence_report.json",
-    "doc": null
+    "coverage": "reports/coverage_report.json",
+    "frequency": "reports/frequency_report.json",
+    "integrity": "reports/integrity_report.json",
+    "doc": null,
+    "capture_spec": "capture_spec.json"
   },
   "checks_summary": {
     "reliability": "pass",
     "timeliness": "pass",
     "privacy": "pass",
-    "sequence": "skip"
+    "sequence": "skip",
+    "coverage": "fail",
+    "frequency": "warn",
+    "integrity": "pass"
   },
   "pipeline_info": {
     "skip_ch": false,
@@ -289,19 +368,6 @@ captures/<session>/
 ```
 
 路径均为相对于 `report_bundle.json` 所在目录的相对路径。
-
----
-
-## 生成报告
-
-验证完成后，使用 `/tracking-report-generator` skill 生成 Markdown 报告：
-
-```bash
-python3 .agent/skills/tracking-report-generator/scripts/generate_report.py \
-  --bundle captures/<session>/report_bundle.json
-```
-
-详见 `tracking-report-generator` skill 文档。
 
 ---
 

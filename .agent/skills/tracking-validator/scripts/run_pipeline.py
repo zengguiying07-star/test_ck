@@ -423,6 +423,9 @@ def main():
             "timeliness": _rel(reports_dir / "timeliness_report.json"),
             "privacy": _rel(reports_dir / "privacy_report.json"),
             "sequence": _rel(reports_dir / "sequence_report.json"),
+            "coverage": _rel(reports_dir / "coverage_report.json"),
+            "frequency": _rel(reports_dir / "frequency_report.json"),
+            "integrity": _rel(reports_dir / "integrity_report.json"),
             "doc": _rel(doc_path) if doc_path else None,
             "capture_spec": _rel(output_dir / "capture_spec.json"),
             "capture_coverage": _rel(coverage_path),
@@ -443,10 +446,7 @@ def main():
         json.dump(bundle, f, ensure_ascii=False, indent=2)
     print("\n" + "=" * 60)
     print(f"  Validation complete!")
-    print(f"  Bundle: {bundle_path}")
-    print(f"")
-    print(f"  To generate report (tracking-report-generator skill):")
-    print(f"    python3 .agent/skills/tracking-report-generator/scripts/generate_report.py --bundle {bundle_path}")
+    print(f"  Output: {bundle_path}")
     print("=" * 60)
 
 
