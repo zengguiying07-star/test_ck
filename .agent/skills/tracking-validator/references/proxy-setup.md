@@ -9,7 +9,7 @@ mitmdump 直接监听 `0.0.0.0:8080`，手机可以直接连接，不需要 TCP 
 ```bash
 mitmdump -p 8080 \
   --set listen_host=0.0.0.0 \
-  -s .claude/skills/mobile-tracking-validator/scripts/tracking_capture.py \
+  -s .agent/skills/tracking-capture/scripts/tracking_capture.py \
   --set tracking_domain=<目标域名> \
   --set tracking_output=<输出文件名>.ndjson
 ```
@@ -19,7 +19,7 @@ mitmdump -p 8080 \
 ```bash
 nohup mitmdump -p 8080 \
   --set listen_host=0.0.0.0 \
-  -s .claude/skills/mobile-tracking-validator/scripts/tracking_capture.py \
+  -s .agent/skills/tracking-capture/scripts/tracking_capture.py \
   --set tracking_domain=<目标域名> \
   --set tracking_output=<输出文件名>.ndjson \
   > mitmdump.log 2>&1 &

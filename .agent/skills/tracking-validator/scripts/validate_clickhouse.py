@@ -7,7 +7,11 @@ ClickHouse stores tracking events with a split model:
 
 This script batch-queries CH by traceId, merges extra JSON with columns, and diffs.
 
-Credentials are read from environment variables (never hardcoded):
+Credentials are read from:
+  1. config/.env file (auto-loaded if exists)
+  2. Environment variables (override .env values)
+
+Environment variables:
   CH_USER      — ClickHouse user (required)
   CH_PASS      — ClickHouse password (required)
   CH_TABLE     — ClickHouse table, e.g. kiti.zb_app_event_report_new
@@ -19,18 +23,16 @@ Credentials are read from environment variables (never hardcoded):
   CH_HTTP_PORT — ClickHouse HTTP port (default: 8123)
 
 Usage:
-  # Set env vars once per session:
-  export CH_USER=ck_user_test
-  export CH_PASS='your-password'
-  export CH_TABLE=kiti.zb_app_event_report_new
-  export SSH_HOST=18.185.9.137
-  export SSH_USER=ec2-user
-  export SSH_REMOTE=172.29.14.23
-
-  # Then run:
+  # Option 1: Create config/.env file (one-time setup)
+  cp config/.env.example config/.env
+  # Edit config/.env with your credentials
   python3 validate_clickhouse.py --input ios_tracking.json
 
-  # Or with manual tunnel:
+  # Option 2: Set env vars manually
+  export CH_USER=ck_user_test CH_PASS='your-password' ...
+  python3 validate_clickhouse.py --input ios_tracking.json
+
+  # With manual SSH tunnel:
   ssh -f -N -L 8123:172.29.14.23:8123 ec2-user@18.185.9.137 -i ~/.ssh/id_rsa
   python3 validate_clickhouse.py --input ios_tracking.json --no-ssh-tunnel
 """
@@ -42,7 +44,102 @@ import os
 import sys
 import time
 from datetime import datetime
+from pathlib import Path
 from urllib import request, parse
+
+
+# ---------------------------------------------------------------------------
+# Auto-load config/.env
+# ---------------------------------------------------------------------------
+
+def find_project_root() -> Path:
+    """Find project root by looking for .git or captures/ directory."""
+    # Prioritize current working directory
+    cwd = Path.cwd()
+    if (cwd / ".git").exists() or (cwd / "captures").exists() or (cwd / "config").exists():
+        return cwd
+    
+    # Fallback to script's project root
+    script_root = Path(__file__).resolve().parent.parent.parent.parent.parent
+    if (script_root / ".git").exists() or (script_root / "config").exists():
+        return script_root
+    
+    return cwd
+
+
+def load_env_file():
+    """Load environment variables from config/.env if it exists.
+    
+    Search order:
+    1. CWD/config/.env (current project)
+    2. Script's project root/config/.env (skill's home project)
+    
+    If no config found and CH_USER not set, creates example template.
+    """
+    search_paths = [
+        Path.cwd() / "config" / ".env",
+        Path(__file__).resolve().parent.parent.parent.parent.parent / "config" / ".env",
+    ]
+    
+    for env_path in search_paths:
+        if env_path.exists():
+            loaded = []
+            with open(env_path) as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    if "=" in line:
+                        key, _, value = line.partition("=")
+                        key = key.strip()
+                        value = value.strip()
+                        if key not in os.environ:
+                            os.environ[key] = value
+                            loaded.append(key)
+            if loaded:
+                print(f"[config] Loaded from {env_path}: {', '.join(loaded)}")
+            return True
+    
+    # No config found - check if we need it
+    if not os.environ.get("CH_USER"):
+        # Create example in current working directory
+        config_dir = Path.cwd() / "config"
+        example_path = config_dir / ".env.example"
+        env_path = config_dir / ".env"
+        
+        if not example_path.exists():
+            config_dir.mkdir(parents=True, exist_ok=True)
+            example_content = """# ClickHouse 配置模板
+# 复制此文件为 .env 并填入实际值
+
+# ClickHouse 认证
+CH_USER=ck_user_test
+CH_PASS=your-password-here
+
+# ClickHouse 表名
+CH_TABLE_BUSINESS=kiti.zb_app_event_report_new
+CH_TABLE_TECH=kiti.zb_app_tech_event_report
+
+# SSH 隧道配置（用于连接内网 ClickHouse）
+SSH_HOST=your-jump-host
+SSH_USER=ec2-user
+SSH_REMOTE=clickhouse-internal-ip
+# SSH_KEY=~/.ssh/id_rsa  # 可选，默认使用 ~/.ssh/id_rsa
+"""
+            with open(example_path, "w") as f:
+                f.write(example_content)
+            print(f"[config] Created {example_path}")
+        
+        print(f"[config] ClickHouse not configured. Run:")
+        print(f"         cp config/.env.example config/.env")
+        print(f"         # Edit config/.env with your credentials")
+    
+    return False
+
+
+# Auto-load on import
+load_env_file()
+
 
 # ---------------------------------------------------------------------------
 # Constants

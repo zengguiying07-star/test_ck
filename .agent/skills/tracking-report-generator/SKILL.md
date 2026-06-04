@@ -1,7 +1,7 @@
 ---
 name: tracking-report-generator
 description: >
-  基于 mobile-tracking-validator 流程中各阶段产出的 JSON 文件，
+  **报告生成的唯一入口**。基于 tracking-validator 产出的 JSON 文件，
   程序化生成 Markdown 格式的埋点验证报告。
   当用户提到"生成报告"、"出报告"、"埋点报告"、"tracking report"、
   "验证报告"、"对比报告"、"输出报告"时使用此 skill。
@@ -11,7 +11,18 @@ description: >
 
 # 埋点报告生成器
 
-基于 mobile-tracking-validator 管道各阶段产物，运行 `generate_report.py` 程序化生成 Markdown 报告。
+**本 skill 是报告生成的唯一入口**。`tracking-validator` 只负责验证分析，产出 `report_bundle.json` 及各阶段 JSON 文件；本 skill 消费这些产物，生成 Markdown 报告。
+
+```
+tracking-capture → tracking-validator → tracking-report-generator
+                   ┌──────────────────┐   ┌─────────────────────────┐
+                   │ 对比 → CH → 检查  │──▶│ report_bundle.json      │
+                   │                  │   │           ↓             │
+                   │ 产物: JSON 文件   │   │ generate_report.py      │
+                   └──────────────────┘   │           ↓             │
+                                          │ tracking_report.md      │
+                                          └─────────────────────────┘
+```
 
 ## 核心原则：先预览，后落盘
 
@@ -22,7 +33,7 @@ description: >
 生成完整报告前，**必须先运行预览**，让用户确认数据范围和关键发现是否符合预期：
 
 ```bash
-python3 .claude/skills/mobile-tracking-validator/scripts/generate_report.py \
+python3 .agent/skills/tracking-report-generator/scripts/generate_report.py \
   --android <android_capture.json> \
   --ios <ios_capture.json> \
   --compare <compare_output.json> \
@@ -44,7 +55,7 @@ python3 .claude/skills/mobile-tracking-validator/scripts/generate_report.py \
 用户明确回复「确认落盘」/「确认发布」/「可以写入」后，生成完整报告：
 
 ```bash
-python3 .claude/skills/mobile-tracking-validator/scripts/generate_report.py \
+python3 .agent/skills/tracking-report-generator/scripts/generate_report.py \
   --android <android_capture.json> \
   --ios <ios_capture.json> \
   --compare <compare_output.json> \
@@ -80,22 +91,44 @@ python3 .claude/skills/mobile-tracking-validator/scripts/generate_report.py \
 - **单端模式**：仅提供 `--ios` 或 `--android`（跳过跨平台比较章节）
 - **纯检查模式**：仅提供增强检查参数（reliability/timeliness/privacy/sequence）
 
-## 通过 Bundle 文件生成报告（推荐）
+## 标准工作流：通过 Bundle 文件生成报告
 
-`mobile-tracking-validator` 的管道执行完成后会输出 `report_bundle.json`，记录所有验证产物的路径。本 skill 可直接消费该文件：
+`tracking-validator` 验证完成后输出 `report_bundle.json`，记录所有产物路径。**这是推荐的使用方式**：
 
 ```bash
-# 预览
-python3 .claude/skills/mobile-tracking-validator/scripts/generate_report.py \
+# Step 1: 运行验证管道（tracking-validator skill）
+python3 .agent/skills/tracking-validator/scripts/run_pipeline.py --input tracking_output.ndjson --platform ios
+# 产出: captures/<session>/report_bundle.json
+
+# Step 2: 预览报告
+python3 .agent/skills/tracking-report-generator/scripts/generate_report.py \
   --bundle captures/<session>/report_bundle.json --preview
 
-# 落盘
-python3 .claude/skills/mobile-tracking-validator/scripts/generate_report.py \
+# Step 3: 确认后落盘
+python3 .agent/skills/tracking-report-generator/scripts/generate_report.py \
   --bundle captures/<session>/report_bundle.json \
-  --output report.md --title "自定义标题"
+  --output captures/<session>/reports/tracking_report.md
 ```
 
 `--bundle` 会自动填充所有产物路径（android/ios/compare/ch-report/reliability/timeliness/privacy/sequence）。显式传入的参数会覆盖 bundle 中的值。
+
+### Bundle 文件结构
+
+```json
+{
+  "version": "1.0",
+  "session": "2026-06-04_login-test",
+  "platform": "ios",
+  "title": "登录模块埋点验证",
+  "artifacts": {
+    "ios_capture": "raw/tracking_ios.json",
+    "ch_report": "reports/validation_report.json",
+    "reliability": "reports/reliability_report.json",
+    ...
+  },
+  "checks_summary": {"reliability": "pass", "privacy": "pass", ...}
+}
+```
 
 ## 独立使用（手动指定各阶段产物）
 

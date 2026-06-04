@@ -1,4 +1,4 @@
-"""Core unit tests for mobile-tracking-validator scripts.
+"""Core unit tests for tracking-validator scripts.
 
 Tests pure functions from convert, compare, CH normalize, and privacy regex.
 Run with: pytest tests/test_core.py -v

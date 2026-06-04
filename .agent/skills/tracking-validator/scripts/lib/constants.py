@@ -1,4 +1,4 @@
-"""Unified constants for mobile-tracking-validator.
+"""Unified constants for tracking-validator.
 
 Single source of truth for field sets that were previously duplicated
 across compare_tracking.py and validate_clickhouse.py.

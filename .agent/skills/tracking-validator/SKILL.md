@@ -1,0 +1,315 @@
+---
+name: tracking-validator
+description: >
+  对已抓取的埋点 NDJSON 数据执行完整验证管道：平台拆分、格式转换、跨平台对比、
+  ClickHouse 数据对账、增强检查（可靠性/实时性/隐私/漏斗），输出 report_bundle.json。
+  当用户提到"验证埋点"、"对比分析"、"CH 对账"、"数据对账"、
+  "跑验证"、"run pipeline"、"跨平台对比"、"clickhouse 验证"时使用此 skill。
+  Use this skill for tracking data validation, cross-platform comparison,
+  and ClickHouse reconciliation.
+---
+
+# 埋点验证 Skill
+
+对已抓取的 NDJSON 数据执行完整验证管道，输出结构化 JSON 结果和 `report_bundle.json`。
+
+## 核心流程
+
+```
+NDJSON 输入 → 拆分/转换 → 跨平台对比 → CH 对账 → 增强检查 → 产物输出
+```
+
+输入为 NDJSON 文件（来自 `tracking-capture` 或其他来源），输出为 `report_bundle.json` 供 `tracking-report-generator` 消费。
+
+---
+
+## 快速模式：端到端验证
+
+使用 `run_pipeline.py` 一键完成全部验证阶段：
+
+```bash
+python3 .agent/skills/tracking-validator/scripts/run_pipeline.py \
+  --input captures/<session>/raw/tracking_output.ndjson \
+  --platform ios
+```
+
+参数说明：
+
+| 参数 | 说明 |
+|------|------|
+| `--input <path>` | NDJSON 或 JSON 文件路径 |
+| `--platform ios\|android\|both` | 验证的目标平台（单端或双端） |
+| `--title <标题>` | 验证标题（写入 bundle） |
+| `--skip-ch` | 跳过 ClickHouse 对账 |
+| `--skip-compare` | 跳过跨平台对比（单端时自动跳过） |
+| `--wait-before-query <sec>` | CH 查询前等待秒数 |
+| `--retry-not-found <N>` | 未匹配事件重试轮数 |
+| `--doc <path>` | 埋点文档路径（用于合规性检查） |
+| `--skip <checks>` | 跳过的增强检查，逗号分隔 |
+
+---
+
+## 阶段三：对比分析
+
+### 3.1 格式转换
+
+将平台数据转为 `{event_name: {params, url}}` 映射格式：
+
+```bash
+python3 .agent/skills/tracking-validator/scripts/convert_for_compare.py \
+  android_tracking.json > android_events.json
+
+python3 .agent/skills/tracking-validator/scripts/convert_for_compare.py \
+  ios_tracking.json > ios_events.json
+```
+
+事件名按优先级取：`spm` → `action_name` → URL 路径末段。自动添加 `[business]` / `[tech]` 前缀区分埋点类型。
+
+### 3.2 自动对比
+
+```bash
+python3 .agent/skills/tracking-validator/scripts/compare_tracking.py \
+  android_events.json ios_events.json [doc.json] > compare_output.json
+```
+
+输出 JSON diff，**务必重定向到文件**。
+
+### 3.3 手动深挖（按需）
+
+对自动对比标记为有差异的事件，逐参数分析根因：
+
+| 维度 | 检查内容 |
+|------|----------|
+| **参数存在性** | 两端是否都有 |
+| **参数名** | 相同含义是否用了不同 key |
+| **参数值格式** | 类型一致性 |
+| **必填参数** | 文档标注的必填两端是否都上报 |
+| **参数值内容** | 同场景下值是否合理一致 |
+
+### 3.4 文档合规性检查
+
+如果用户提供了埋点文档：
+1. **事件存在性**：文档中列出的事件两平台是否都有上报
+2. **参数完整性**：文档中定义的参数实际请求是否包含
+3. **参数类型**：类型是否与文档一致
+4. **多余参数**：是否有文档未定义的参数
+
+---
+
+## 阶段四：ClickHouse 数据对账
+
+### 4.1 凭证配置
+
+**推荐：使用 `.env` 配置文件**
+
+```bash
+cp config/.env.example config/.env
+# 编辑 config/.env 填入实际值
+```
+
+配置文件格式（`config/.env`）：
+
+```bash
+CH_USER=ck_user_test
+CH_PASS=your-password-here
+CH_TABLE_BUSINESS=kiti.zb_app_event_report_new
+CH_TABLE_TECH=kiti.zb_app_tech_event_report
+SSH_HOST=18.185.9.137
+SSH_USER=ec2-user
+SSH_REMOTE=172.29.14.23
+```
+
+脚本自动加载 `config/.env`，无需每次手动 `export`。
+
+**备选：手动设置环境变量**
+
+```bash
+export CH_USER=ck_user_test CH_PASS='...' CH_TABLE_BUSINESS=kiti.zb_app_event_report_new
+```
+
+> **安全提示**：`config/.env` 已加入 `.gitignore`。
+
+### 4.2 运行验证
+
+**方式一：脚本自动建立隧道**（需 `pip install sshtunnel`）
+
+```bash
+python3 .agent/skills/tracking-validator/scripts/validate_clickhouse.py \
+  --input capture.ndjson
+```
+
+**方式二：手动建立隧道**
+
+```bash
+# 终端 1：建立 SSH 隧道
+ssh -f -N -L 8123:172.29.14.23:8123 ec2-user@18.185.9.137
+
+# 终端 2：运行验证
+python3 .agent/skills/tracking-validator/scripts/validate_clickhouse.py \
+  --input capture.ndjson --no-ssh-tunnel
+```
+
+### 4.3 匹配与对比逻辑
+
+1. **批量精确匹配**：`traceId IN (...)`，每批 100 个
+2. **回退匹配**：`(uid, action_name, clientTs ± 10s)` 时间窗口
+3. **字段对比**：逐字段展开，标记 `mismatch` / `missing_in_ch` / `missing_in_capture`
+
+### 4.4 高级参数
+
+```bash
+python3 validate_clickhouse.py --input capture.ndjson \
+  --wait-before-query 30 \
+  --retry-not-found 3 \
+  --exclude-events kiti.app.tech.http
+```
+
+| 参数 | 说明 |
+|------|------|
+| `--wait-before-query <sec>` | 查询前等待，解决写入延迟 |
+| `--retry-not-found <N>` | 未匹配事件重试，间隔递增 5s |
+| `--exclude-events <pattern>` | 排除不入库的事件 |
+
+### 4.5 常见问题
+
+| 现象 | 可能原因 | 解决方案 |
+|------|----------|----------|
+| 全部 `not_found_in_ch` | 写入延迟或表名不对 | 加 `--wait-before-query 60` |
+| 技术事件 `not_found` | 未配 `CH_TABLE_TECH` | 设置 `CH_TABLE_TECH` 或 `--exclude-events` |
+| 某字段 `missing_in_ch` | ETL 丢弃或字段映射 | `--ignore-fields` 排除 |
+
+---
+
+## 阶段 4.5：增强验证检查
+
+在 CH 对账完成后自动执行所有增强检查：
+
+```bash
+python3 .agent/skills/tracking-validator/scripts/run_all_checks.py \
+  captures/<session>/raw/tracking_output.ndjson \
+  [--funnel-config funnel_config.json]
+```
+
+或传入 session 目录：
+
+```bash
+python3 .agent/skills/tracking-validator/scripts/run_all_checks.py captures/<session>/
+```
+
+### 检查项
+
+| 检查 | 脚本 | 输出 | 说明 |
+|------|------|------|------|
+| 上报可靠性 | `check_reliability.py` | `reliability_report.json` | HTTP 状态码、重试、丢失风险 |
+| 上报实时性 | `check_timeliness.py` | `timeliness_report.json` | 延迟 Mean/P95/P99 |
+| 隐私合规 | `check_privacy.py` | `privacy_report.json` | PII 明文扫描 |
+| 漏斗时序 | `check_event_sequence.py` | `sequence_report.json` | 事件时序、漏斗完成率 |
+
+- 可靠性、实时性、隐私三项**无需配置**，自动执行
+- 漏斗时序：无配置时自动调用 `suggest_funnels.py` 推断
+- 可通过 `--skip reliability,privacy` 跳过特定检查
+
+### 漏斗配置
+
+**自动推断**：
+
+```bash
+python3 .agent/skills/tracking-validator/scripts/suggest_funnels.py \
+  <capture.ndjson> [--output funnel_config.json]
+```
+
+**手动编写** `funnel_config.json`：
+
+```json
+{
+  "funnels": [
+    {"name": "购买漏斗", "steps": ["goods_show", "click_buy", "pay_success"]},
+    {"name": "直播间", "steps": ["room_cover_show", "room_enter", "room_leave"]}
+  ]
+}
+```
+
+---
+
+## 产物输出规范
+
+### 目录结构
+
+```
+captures/<session>/
+├── raw/
+│   ├── tracking_output.ndjson
+│   ├── tracking_android.json
+│   └── tracking_ios.json
+├── events/
+│   ├── android_events.json
+│   └── ios_events.json
+├── reports/
+│   ├── compare_output.json
+│   ├── validation_report.json
+│   ├── reliability_report.json
+│   ├── timeliness_report.json
+│   ├── privacy_report.json
+│   ├── sequence_report.json
+│   └── checks_summary.json
+├── report_bundle.json
+└── funnel_config.json
+```
+
+### report_bundle.json 结构
+
+```json
+{
+  "version": "1.0",
+  "session": "2026-06-04_login-test",
+  "created_at": "2026-06-04T13:30:00",
+  "platform": "ios",
+  "title": "登录注册模块埋点验证",
+  "artifacts": {
+    "android_capture": "raw/tracking_android.json",
+    "ios_capture": "raw/tracking_ios.json",
+    "compare": "reports/compare_output.json",
+    "ch_report": "reports/validation_report.json",
+    "reliability": "reports/reliability_report.json",
+    "timeliness": "reports/timeliness_report.json",
+    "privacy": "reports/privacy_report.json",
+    "sequence": "reports/sequence_report.json",
+    "doc": null
+  },
+  "checks_summary": {
+    "reliability": "pass",
+    "timeliness": "pass",
+    "privacy": "pass",
+    "sequence": "skip"
+  },
+  "pipeline_info": {
+    "skip_ch": false,
+    "skip_compare": true,
+    "ch_wait": 30
+  }
+}
+```
+
+路径均为相对于 `report_bundle.json` 所在目录的相对路径。
+
+---
+
+## 生成报告
+
+验证完成后，使用 `/tracking-report-generator` skill 生成 Markdown 报告：
+
+```bash
+python3 .agent/skills/tracking-report-generator/scripts/generate_report.py \
+  --bundle captures/<session>/report_bundle.json
+```
+
+详见 `tracking-report-generator` skill 文档。
+
+---
+
+## 注意事项
+
+- **自然差异不是 bug**：timestamp、device_id、session_id 等因设备和时间不同是正常的
+- **参数缺失可能是功能差异**：先确认两平台是否都有该功能
+- **嵌套 JSON 需展开对比**：递归展开嵌套对象
+- **数组参数的顺序**：关注元素内容而非顺序
