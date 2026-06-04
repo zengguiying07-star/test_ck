@@ -1,93 +1,105 @@
-# test_ck
+# 移动端埋点验证工具
 
+基于 mitmproxy 的移动端埋点自动化验证工具集，以 Claude Code Skill 形式运行。覆盖抓包采集 → 跨平台对比 → ClickHouse 数据对账 → 报告生成的完整管道。
 
+## 功能概览
 
-## Getting started
+| 能力 | 说明 |
+|------|------|
+| 抓包采集 | mitmproxy 插件自动过滤埋点请求，标记平台（Android/iOS）和埋点类型（业务/技术） |
+| 跨平台对比 | Android vs iOS 埋点参数一致性校验，自动跳过天然差异字段 |
+| ClickHouse 对账 | 按 traceId 批量查询 CH，逐字段验证上报数据准确性 |
+| 可靠性检测 | HTTP 状态码分布、重试行为、数据丢失风险分析 |
+| 实时性检测 | clientTs → capture 延迟，Mean / P95 / P99 延迟分布 |
+| 隐私合规 | 手机号、身份证、邮箱、GPS、IP、银行卡等明文扫描 |
+| 漏斗时序 | 事件顺序校验、完成率统计、断裂点定位 |
+| 报告生成 | 自动聚合所有检查结果，输出 Markdown 报告 |
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
-
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
-
-## Add your files
-
-- [ ] [Create](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#create-a-file) or [upload](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#upload-a-file) files
-- [ ] [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
+## 管道架构
 
 ```
-cd existing_repo
-git remote add origin https://gitlab.4dim.ai/test_team/test_ck.git
-git branch -M master
-git push -uf origin master
+tracking_capture.py（mitmdump 插件，NDJSON 追加写入）
+  → split_capture.py（按平台拆分）
+    → convert_for_compare.py（事件去重 + 分组）
+      → compare_tracking.py（跨平台差异对比）
+        → validate_clickhouse.py（ClickHouse 逐字段对账）
+          → run_all_checks.py（可靠性 / 实时性 / 隐私 / 时序）
+            → generate_report.py（Markdown 报告输出）
 ```
 
-## Integrate with your tools
+## 快速开始
 
-- [ ] [Set up project integrations](https://gitlab.4dim.ai/test_team/test_ck/-/settings/integrations)
+### 1. 环境依赖
 
-## Collaborate with your team
+- Python 3.9+
+- mitmproxy（`pip install mitmproxy`）
+- sshtunnel（可选，`pip install sshtunnel`，用于自动 SSH 隧道）
 
-- [ ] [Invite team members and collaborators](https://docs.gitlab.com/ee/user/project/members/)
-- [ ] [Create a new merge request](https://docs.gitlab.com/ee/user/project/merge_requests/creating_merge_requests.html)
-- [ ] [Automatically close issues from merge requests](https://docs.gitlab.com/ee/user/project/issues/managing_issues.html#closing-issues-automatically)
-- [ ] [Enable merge request approvals](https://docs.gitlab.com/ee/user/project/merge_requests/approvals/)
-- [ ] [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+### 2. 启动抓包代理
 
-## Test and Deploy
+```bash
+mitmdump -p 8080 --set listen_host=0.0.0.0 \
+  -s .claude/skills/mobile-tracking-validator/scripts/tracking_capture.py \
+  --set tracking_domain=appzb.test.4dim.ai,appbak.test.4dim.ai \
+  --set tracking_output=capture.ndjson
+```
 
-Use the built-in continuous integration in GitLab.
+可选过滤参数：
 
-- [ ] [Get started with GitLab CI/CD](https://docs.gitlab.com/ee/ci/quick_start/)
-- [ ] [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/ee/user/application_security/sast/)
-- [ ] [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/ee/topics/autodevops/requirements.html)
-- [ ] [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/ee/user/clusters/agent/)
-- [ ] [Set up protected environments](https://docs.gitlab.com/ee/ci/environments/protected_environments.html)
+| 参数 | 效果 |
+|------|------|
+| `--set tracking_platform=android` | 仅采集 Android |
+| `--set tracking_report_type=business` | 仅采集业务埋点 |
 
-***
+手机端配置代理：`设置 → Wi-Fi → 代理 → 手动`，填入 Mac 局域网 IP + 端口 8080。
 
-# Editing this README
+### 3. ClickHouse 对账配置
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+```bash
+export CH_USER=... CH_PASS=...
+export CH_TABLE_BUSINESS=kiti.zb_app_event_report_new
+export CH_TABLE_TECH=kiti.zb_app_tech_event_report   # 可选
+export SSH_HOST=... SSH_USER=... SSH_REMOTE=...
+```
 
-## Suggestions for a good README
+支持两种隧道模式：
+- **自动模式**：安装 `sshtunnel` 后脚本自动管理隧道
+- **手动模式**：先执行 `ssh -L 8123:... -N user@host`，再加 `--no-ssh-tunnel`
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
+### 4. 一键执行完整管道
 
-## Name
-Choose a self-explaining name for your project.
+抓包完成后，通过 Claude Code 对话执行 / 或直接调用脚本：
 
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
+```bash
+python3 .claude/skills/mobile-tracking-validator/scripts/run_pipeline.py \
+  capture.ndjson --funnel-config funnel_config.json
+```
 
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
+## 项目结构
 
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
+```
+.
+├── CLAUDE.md                           # Claude Code 项目指引
+├── .claude/skills/
+│   ├── mobile-tracking-validator/      # 主 skill：完整验证管道
+│   │   └── scripts/                    # 15 个 Python 脚本
+│   └── tracking-report-generator/      # 辅助 skill：独立报告生成
+├── captures/                           # 抓包数据（Git 忽略）
+├── kiti-ai-tracking-master.md          # 埋点文档（参考）
+└── mitmproxy-mcp-manual.md             # 操作手册
+```
 
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
+## 输出示例
 
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
+最终报告自动聚合以下维度：
 
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
+- **跨平台差异** — 列出 Android / iOS 参数不一致的事件及字段
+- **CH 对账结果** — 上报值 vs 数据库实际值的逐字段对比
+- **可靠性** — 请求成功率、重试次数分布
+- **实时性** — P50 / P95 / P99 延迟
+- **隐私合规** — 检测到的敏感字段及示例值
+- **漏斗分析** — 各环节转化率及断裂点
 
 ## License
-For open source projects, say how it is licensed.
 
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+Internal tool — 4Dimension team.
