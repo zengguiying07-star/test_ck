@@ -212,27 +212,16 @@ def check_ch_env() -> dict[str, str]:
     }
 
 
-def check_sshtunnel() -> dict[str, str]:
-    try:
-        import sshtunnel  # noqa: F401
-        return {"status": "pass", "detail": "available", "remedy": ""}
-    except ImportError:
-        # Auto-install sshtunnel
-        try:
-            subprocess.check_call(
-                [sys.executable, "-m", "pip", "install", "sshtunnel"],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=60,
-            )
-            import sshtunnel  # noqa: F401, F811
-            return {"status": "pass", "detail": "auto-installed", "remedy": ""}
-        except Exception as e:
-            return {
-                "status": "fail",
-                "detail": f"auto-install failed: {e}",
-                "remedy": "pip install sshtunnel",
-            }
+def check_ssh_cmd() -> dict[str, str]:
+    """Check that system OpenSSH client is available (used for CH tunnel)."""
+    ssh_path = shutil.which("ssh")
+    if ssh_path:
+        return {"status": "pass", "detail": ssh_path, "remedy": ""}
+    return {
+        "status": "warn",
+        "detail": "ssh command not found",
+        "remedy": "Install OpenSSH client (built-in on macOS/Linux, optional feature on Windows)",
+    }
 
 
 def check_phone() -> dict[str, str]:
@@ -258,7 +247,7 @@ CHECKS = [
     ("lan_ip", check_lan_ip, "Local network IP (phone connects to this)"),
     ("ssh_key", check_ssh_key, "SSH key for ClickHouse tunnel"),
     ("ch_env", check_ch_env, "ClickHouse credentials (env vars)"),
-    ("sshtunnel", check_sshtunnel, "Python sshtunnel package"),
+    ("ssh_cmd", check_ssh_cmd, "OpenSSH client (for CH tunnel)"),
     ("phone", check_phone, "Phone proxy + CA certificate"),
 ]
 
@@ -321,7 +310,7 @@ def main():
     # Downgrade CH-related checks to "warn" in capture/compare modes
     if args.mode in ("capture", "compare"):
         for r in results:
-            if r["name"] in ("ch_env", "sshtunnel", "ssh_key") and r["status"] == "fail":
+            if r["name"] in ("ch_env", "ssh_cmd", "ssh_key") and r["status"] == "fail":
                 r["status"] = "warn"
                 r["remedy"] = f"(Not required in '{args.mode}' mode) " + r.get("remedy", "")
 

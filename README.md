@@ -1,104 +1,138 @@
-# 移动端埋点验证工具
+# Mobile Tracking Validator
 
-基于 mitmproxy 的移动端埋点自动化验证工具集，覆盖抓包采集 → 跨平台对比 → ClickHouse 数据对账 → 报告生成的完整管道。
+移动端埋点全链路验证工具 — 从抓包到对账到报告，一站式自动化。
 
-## 功能概览
+## 它解决什么问题
 
-| 能力 | 说明 |
-|------|------|
-| 抓包采集 | mitmproxy 插件自动过滤埋点请求，标记平台（Android/iOS）和埋点类型（业务/技术） |
-| 跨平台对比 | Android vs iOS 埋点参数一致性校验，自动跳过天然差异字段 |
-| ClickHouse 对账 | 按 traceId 批量查询 CH，逐字段验证上报数据准确性 |
-| 可靠性检测 | HTTP 状态码分布、重试行为、数据丢失风险分析 |
-| 实时性检测 | clientTs → capture 延迟，Mean / P95 / P99 延迟分布 |
-| 隐私合规 | 手机号、身份证、邮箱、GPS、IP、银行卡等明文扫描 |
-| 漏斗时序 | 事件顺序校验、完成率统计、断裂点定位 |
-| 报告生成 | 自动聚合所有检查结果，输出 Markdown 报告 |
+移动 App 的埋点验证通常需要：手动抓包 → 肉眼比对文档 → 手动查数据库 → 手写报告。
+本工具将整个流程自动化为三步：**抓包 → 验证 → 报告**。
 
-## 管道架构
+## 核心能力
+
+| 阶段 | 能力 | 产物 |
+|------|------|------|
+| 抓包 | mitmproxy 插件自动过滤 + 平台识别 + 文档驱动实时覆盖率 | `tracking_output.ndjson` |
+| 验证 | 跨平台对比 · ClickHouse 对账 · 可靠性 · 实时性 · 隐私合规 · 漏斗时序 | `report_bundle.json` |
+| 报告 | 聚合所有检查结果，输出结构化 Markdown | `tracking_report.md` |
+
+## 工作流
 
 ```
-tracking_capture.py（mitmdump 插件，NDJSON 追加写入）
-  → split_capture.py（按平台拆分）
-    → convert_for_compare.py（事件去重 + 分组）
-      → compare_tracking.py（跨平台差异对比）
-        → validate_clickhouse.py（ClickHouse 逐字段对账）
-          → run_all_checks.py（可靠性 / 实时性 / 隐私 / 时序）
-            → generate_report.py（Markdown 报告输出）
+                    ┌─────────────────────────────────────────────┐
+                    │           tracking-capture                   │
+                    │                                             │
+  埋点文档 ──→ analyze_doc.py ──→ capture_spec.json              │
+                    │                    ↓                        │
+  手机流量 ──→ tracking_capture.py ──→ tracking_output.ndjson    │
+                    │                    ↓ (实时覆盖率反馈)        │
+                    └─────────────────────────────────────────────┘
+                                         ↓
+                    ┌─────────────────────────────────────────────┐
+                    │           tracking-validator                 │
+                    │                                             │
+                    │  run_pipeline.py (自动编排)                  │
+                    │    ├── 按平台拆分                            │
+                    │    ├── 跨平台参数对比                         │
+                    │    ├── ClickHouse 逐字段对账                  │
+                    │    └── 增强检查 (可靠性/实时性/隐私/漏斗)       │
+                    │              ↓                              │
+                    │       report_bundle.json                    │
+                    └─────────────────────────────────────────────┘
+                                         ↓
+                    ┌─────────────────────────────────────────────┐
+                    │       tracking-report-generator              │
+                    │                                             │
+                    │  generate_report.py ──→ tracking_report.md  │
+                    └─────────────────────────────────────────────┘
 ```
 
 ## 快速开始
 
-### 1. 环境依赖
+### 环境依赖
 
 - Python 3.9+
-- mitmproxy（`pip install mitmproxy`）
-- sshtunnel（可选，`pip install sshtunnel`，用于自动 SSH 隧道）
+- mitmproxy (`pip install mitmproxy`)
 
-### 2. 启动抓包代理
+### 1. 配置 ClickHouse 连接
+
+```bash
+# 项目根目录创建 .env
+cat > .env << 'EOF'
+CH_USER=your_user
+CH_PASS=your_password
+CH_TABLE_BUSINESS=kiti.zb_app_event_report_new
+CH_TABLE_TECH=kiti.zb_app_tech_event_report
+SSH_HOST=jump_server_ip
+SSH_USER=ec2-user
+SSH_REMOTE=clickhouse_ip:8123
+EOF
+```
+
+SSH 隧道由 pipeline 自动管理（基于系统 OpenSSH，跨平台兼容 macOS/Linux/Windows）。
+
+### 2. 启动抓包
 
 ```bash
 mitmdump -p 8080 --set listen_host=0.0.0.0 \
-  -s .claude/skills/mobile-tracking-validator/scripts/tracking_capture.py \
-  --set tracking_domain=appzb.test.4dim.ai,appbak.test.4dim.ai \
-  --set tracking_output=capture.ndjson
+  -s .agent/skills/tracking-capture/scripts/tracking_capture.py \
+  --set tracking_domain=your.tracking.domain \
+  --set tracking_output=tracking_output.ndjson
 ```
 
-可选过滤参数：
+手机配置 Wi-Fi 代理 → 局域网 IP:8080，安装 CA 证书（http://mitm.it）。
 
-| 参数 | 效果 |
-|------|------|
-| `--set tracking_platform=android` | 仅采集 Android |
-| `--set tracking_report_type=business` | 仅采集业务埋点 |
-
-手机端配置代理：`设置 → Wi-Fi → 代理 → 手动`，填入 Mac 局域网 IP + 端口 8080。
-
-### 3. ClickHouse 对账配置
+### 3. 执行验证
 
 ```bash
-export CH_USER=... CH_PASS=...
-export CH_TABLE_BUSINESS=kiti.zb_app_event_report_new
-export CH_TABLE_TECH=kiti.zb_app_tech_event_report   # 可选
-export SSH_HOST=... SSH_USER=... SSH_REMOTE=...
+python3 .agent/skills/tracking-validator/scripts/run_pipeline.py \
+  --input captures/<session>/raw/tracking_output.ndjson \
+  --platform both
 ```
 
-支持两种隧道模式：
-- **自动模式**：安装 `sshtunnel` 后脚本自动管理隧道
-- **手动模式**：先执行 `ssh -L 8123:... -N user@host`，再加 `--no-ssh-tunnel`
+Pipeline 自动完成：拆分 → 对比 → SSH 隧道 → ClickHouse 对账 → 增强检查 → 输出 bundle。
 
-### 4. 一键执行完整管道
-
-抓包完成后，通过 Claude Code 对话执行 / 或直接调用脚本：
+### 4. 生成报告
 
 ```bash
-python3 .claude/skills/mobile-tracking-validator/scripts/run_pipeline.py \
-  capture.ndjson --funnel-config funnel_config.json
+python3 .agent/skills/tracking-report-generator/scripts/generate_report.py \
+  --bundle captures/<session>/report_bundle.json
 ```
 
 ## 项目结构
 
 ```
 .
-├── CLAUDE.md                           # Claude Code 项目指引
-├── .claude/skills/
-│   ├── mobile-tracking-validator/      # 主 skill：完整验证管道
-│   │   └── scripts/                    # 15 个 Python 脚本
-│   └── tracking-report-generator/      # 辅助 skill：独立报告生成
-├── captures/                           # 抓包数据（Git 忽略）
-├── kiti-ai-tracking-master.md          # 埋点文档（参考）
-└── mitmproxy-mcp-manual.md             # 操作手册
+├── .agent/skills/
+│   ├── tracking-capture/           # 阶段 1：抓包
+│   │   └── scripts/
+│   │       ├── tracking_capture.py     # mitmdump 插件
+│   │       ├── analyze_doc.py          # 文档解析 → capture_spec.json
+│   │       └── preflight_check.py      # 环境预检
+│   ├── tracking-validator/         # 阶段 2：验证
+│   │   └── scripts/
+│   │       ├── run_pipeline.py         # 端到端编排器
+│   │       ├── compare_tracking.py     # 跨平台对比
+│   │       ├── validate_clickhouse.py  # CH 对账
+│   │       └── check_*.py             # 增强检查 (5 种)
+│   └── tracking-report-generator/  # 阶段 3：报告
+│       └── scripts/
+│           └── generate_report.py
+├── captures/                       # 抓包数据 + 验证产物
+├── .env                            # ClickHouse/SSH 凭证
+├── CLAUDE.md                       # Agent 指引文件
+└── kiti-ai-tracking-master.md      # 埋点文档示例
 ```
 
-## 输出示例
+## 验证维度
 
-最终报告自动聚合以下维度：
-
-- **跨平台差异** — 列出 Android / iOS 参数不一致的事件及字段
-- **CH 对账结果** — 上报值 vs 数据库实际值的逐字段对比
-- **可靠性** — 请求成功率、重试次数分布
-- **实时性** — P50 / P95 / P99 延迟
-- **隐私合规** — 检测到的敏感字段及示例值
-- **漏斗分析** — 各环节转化率及断裂点
+| 维度 | 检查内容 | 判定标准 |
+|------|----------|----------|
+| 跨平台一致性 | Android vs iOS 参数对比 | 自动排除天然差异字段 |
+| 数据入库 | traceId 匹配 + 逐字段对比 | 区分服务端补充字段 vs 真实差异 |
+| 上报可靠性 | 状态码分布、重试、丢失率 | 丢失率 < 1% |
+| 上报实时性 | clientTs → 服务端接收延迟 | P95 < 30s |
+| 隐私合规 | 手机号/身份证/邮箱/GPS/IP 明文检测 | 0 critical |
+| 漏斗时序 | 事件触发顺序、完成率 | 无断裂 |
 
 ## License
 

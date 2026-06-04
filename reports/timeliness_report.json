@@ -1,0 +1,461 @@
+{
+  "total_events_analyzed": 341,
+  "skipped": 4,
+  "threshold_sec": 30.0,
+  "summary": {
+    "mean_sec": 15770.4,
+    "median_sec": 5.17,
+    "p95_sec": 50816.38,
+    "p99_sec": 50855.38,
+    "max_sec": 50859.71
+  },
+  "exceeded_threshold": {
+    "count": 106,
+    "ratio": 0.3109,
+    "status": "WARN",
+    "events": [
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "645c670e-541c-4b23-ae21-0870e0e732b6",
+        "delay_sec": 50859.71,
+        "clientTs": "1780490431215"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "5956e123-2094-4cab-99ed-9b8631a277b0",
+        "delay_sec": 50856.71,
+        "clientTs": "1780490434210"
+      },
+      {
+        "event": "kiti.app.tech.http",
+        "traceId": "c357a00c-6033-4c1a-b196-28993c55bea0",
+        "delay_sec": 50589.75,
+        "clientTs": "1780490701203"
+      },
+      {
+        "event": "kiti.app.tech.configCenter",
+        "traceId": "009fbf92-e705-4c2a-b321-f9acb934a90f",
+        "delay_sec": 50589.66,
+        "clientTs": "1780490701293"
+      },
+      {
+        "event": "kiti.app.domain.error",
+        "traceId": "e546374c-a142-48c7-8343-426d1608e9de",
+        "delay_sec": 50589.64,
+        "clientTs": "1780490701312"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "f0cdd372-083a-44b3-a51e-861de8024b0c",
+        "delay_sec": 50858.39,
+        "clientTs": "1780490437206"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "9d0e7c12-fe2a-48cb-8587-9aeb6e4baad8",
+        "delay_sec": 50855.38,
+        "clientTs": "1780490440216"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "41e234cd-cf87-480e-9776-42e6786cabab",
+        "delay_sec": 50852.38,
+        "clientTs": "1780490443213"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "0315c549-af39-4e1d-8ec5-524e899e6238",
+        "delay_sec": 50849.38,
+        "clientTs": "1780490446208"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "2a1974e5-3da8-43af-a4ee-f7bbc6035fed",
+        "delay_sec": 50846.37,
+        "clientTs": "1780490449220"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "b9d5d2c1-d7a9-4613-9407-ce863d6f46ff",
+        "delay_sec": 50843.38,
+        "clientTs": "1780490452214"
+      },
+      {
+        "event": "kiti.app.tech.active",
+        "traceId": "f4154aac-e87d-460c-af5e-4fd5e7829309",
+        "delay_sec": 50841.26,
+        "clientTs": "1780490454333"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "1b813317-19f3-450f-bf5f-43c5fced92e3",
+        "delay_sec": 50840.38,
+        "clientTs": "1780490455210"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "b8c66c5d-5769-452b-96db-0843da373686",
+        "delay_sec": 50837.39,
+        "clientTs": "1780490458205"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "8bb2d480-d658-4e46-af44-d4361f2b3a2c",
+        "delay_sec": 50834.38,
+        "clientTs": "1780490461215"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "1eacc08f-065c-4a81-b868-a47024a8b9f0",
+        "delay_sec": 50831.38,
+        "clientTs": "1780490464210"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "052c2526-aaf7-434e-ae54-52074648f58f",
+        "delay_sec": 50828.39,
+        "clientTs": "1780490467204"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "0daa847f-c2ea-40bd-a307-545fc4870ebb",
+        "delay_sec": 50825.38,
+        "clientTs": "1780490470215"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "33497b4a-d755-45ed-9382-4105076d55c5",
+        "delay_sec": 50822.38,
+        "clientTs": "1780490473210"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "6cd50a8d-1d0c-4478-b732-2ffeed6f3cb2",
+        "delay_sec": 50819.39,
+        "clientTs": "1780490476205"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "3f7f2e44-40bf-458d-9633-4048e17f451e",
+        "delay_sec": 50816.38,
+        "clientTs": "1780490479216"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "b4bbbc39-cc8d-4207-b708-ba312647af75",
+        "delay_sec": 50813.38,
+        "clientTs": "1780490482210"
+      },
+      {
+        "event": "kiti.app.tech.active",
+        "traceId": "bcc76f2d-96c7-4076-b88e-20f86757962f",
+        "delay_sec": 50811.26,
+        "clientTs": "1780490484332"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "4585f50d-93af-45a0-ac39-fd62ee4b7346",
+        "delay_sec": 50810.38,
+        "clientTs": "1780490485208"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "e068c324-e795-4a30-bd7a-349644047bf2",
+        "delay_sec": 50807.38,
+        "clientTs": "1780490488216"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "e4d09f4d-a0fa-46ad-ac81-1c36be194ba9",
+        "delay_sec": 50804.38,
+        "clientTs": "1780490491213"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "42a55a3c-826a-40f6-88e2-2d8463d438df",
+        "delay_sec": 50801.39,
+        "clientTs": "1780490494207"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "4c329cee-e219-4035-9481-38595242825e",
+        "delay_sec": 50798.38,
+        "clientTs": "1780490497217"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "69021c4f-68cd-4e87-95c5-e4ea0cc11734",
+        "delay_sec": 50795.38,
+        "clientTs": "1780490500212"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "b9a0314d-be3e-45cf-a22c-b536912483dc",
+        "delay_sec": 50792.39,
+        "clientTs": "1780490503207"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "ef2bb788-21c9-47bb-a296-0f70913afdf6",
+        "delay_sec": 50789.37,
+        "clientTs": "1780490506219"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "a3eee527-0942-4ceb-ab8b-9a2655809625",
+        "delay_sec": 50786.38,
+        "clientTs": "1780490509214"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "d25c92dc-e742-4c69-a6ca-2b0fcd6e039b",
+        "delay_sec": 50783.38,
+        "clientTs": "1780490512208"
+      },
+      {
+        "event": "kiti.app.tech.active",
+        "traceId": "3dc91148-a7e7-44d9-9f75-db7cbee2f655",
+        "delay_sec": 50781.26,
+        "clientTs": "1780490514332"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "4f4fb1c0-b6a0-497d-bd36-e14bcc22016c",
+        "delay_sec": 50780.39,
+        "clientTs": "1780490515202"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "3ea6e1a4-0463-4dc3-b459-45cb0451f2d5",
+        "delay_sec": 50777.38,
+        "clientTs": "1780490518214"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "1c533391-03a7-4bae-9024-e34941b53fce",
+        "delay_sec": 50774.38,
+        "clientTs": "1780490521209"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "a73bac2f-351e-48a0-bad6-ad27e2629e4e",
+        "delay_sec": 50771.39,
+        "clientTs": "1780490524206"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "9e462767-663f-42ed-a576-db2274544ef6",
+        "delay_sec": 50768.38,
+        "clientTs": "1780490527215"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "771ae325-ac7a-405f-899c-87ef07ea965d",
+        "delay_sec": 50765.38,
+        "clientTs": "1780490530210"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "2a06609f-4042-48d4-9a1c-d3a098dc95b8",
+        "delay_sec": 50762.39,
+        "clientTs": "1780490533207"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "e5b077df-05eb-4c73-baf1-5bb0d4f00671",
+        "delay_sec": 50759.38,
+        "clientTs": "1780490536216"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "e1224afb-412b-473f-b797-c34c830c9938",
+        "delay_sec": 50756.38,
+        "clientTs": "1780490539211"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "47c5fa49-0345-4dd0-9f12-77f070838448",
+        "delay_sec": 50753.38,
+        "clientTs": "1780490542208"
+      },
+      {
+        "event": "kiti.app.tech.active",
+        "traceId": "71e7e846-db30-4632-a3fb-5e5a47484124",
+        "delay_sec": 50751.26,
+        "clientTs": "1780490544332"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "0ad92355-f07c-4028-9cd0-f9838140e191",
+        "delay_sec": 50750.38,
+        "clientTs": "1780490545217"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "e36ba12c-9c83-42c2-b572-31e8e811f924",
+        "delay_sec": 50747.38,
+        "clientTs": "1780490548212"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "1f94bc2d-4036-459f-b468-e89f1bcbba00",
+        "delay_sec": 50744.38,
+        "clientTs": "1780490551208"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "a02eee0c-97a4-481d-9e6e-793aea2bb6f0",
+        "delay_sec": 50741.37,
+        "clientTs": "1780490554219"
+      },
+      {
+        "event": "kiti.homepage.home.main",
+        "traceId": "a987c55d-9f0e-446d-9943-4daa77e39701",
+        "delay_sec": 50738.38,
+        "clientTs": "1780490557213"
+      }
+    ]
+  },
+  "per_event_type": [
+    {
+      "event": "kiti.homepage.home.main",
+      "count": 124,
+      "mean_sec": 37639.96,
+      "p95_sec": 50846.37,
+      "max_sec": 50859.71
+    },
+    {
+      "event": "kiti.app.tech.active",
+      "count": 18,
+      "mean_sec": 30987.72,
+      "p95_sec": 50841.26,
+      "max_sec": 50841.26
+    },
+    {
+      "event": "kiti.app.domain.error",
+      "count": 1,
+      "mean_sec": 50589.64,
+      "p95_sec": 50589.64,
+      "max_sec": 50589.64
+    },
+    {
+      "event": "kiti.app.tech.login",
+      "count": 15,
+      "mean_sec": 4.51,
+      "p95_sec": 8.44,
+      "max_sec": 8.44
+    },
+    {
+      "event": "kiti.app.tech.http",
+      "count": 78,
+      "mean_sec": 652.0,
+      "p95_sec": 8.43,
+      "max_sec": 50589.75
+    },
+    {
+      "event": "kiti.login.register.type",
+      "count": 12,
+      "mean_sec": 5.31,
+      "p95_sec": 8.33,
+      "max_sec": 8.33
+    },
+    {
+      "event": "kiti.app.tech.configCenter",
+      "count": 66,
+      "mean_sec": 771.05,
+      "p95_sec": 6.9,
+      "max_sec": 50589.66
+    },
+    {
+      "event": "kiti.img.load.large",
+      "count": 1,
+      "mean_sec": 6.06,
+      "p95_sec": 6.06,
+      "max_sec": 6.06
+    },
+    {
+      "event": "kiti.home.homepage.me",
+      "count": 6,
+      "mean_sec": 4.81,
+      "p95_sec": 5.37,
+      "max_sec": 5.37
+    },
+    {
+      "event": "kiti.app.floating.popular_anchor_recommend",
+      "count": 2,
+      "mean_sec": 5.18,
+      "p95_sec": 5.18,
+      "max_sec": 5.18
+    },
+    {
+      "event": "kiti.invite.activity.entry",
+      "count": 1,
+      "mean_sec": 5.12,
+      "p95_sec": 5.12,
+      "max_sec": 5.12
+    },
+    {
+      "event": "kiti.app.version.update",
+      "count": 1,
+      "mean_sec": 4.8,
+      "p95_sec": 4.8,
+      "max_sec": 4.8
+    },
+    {
+      "event": "kiti.0.AfSuccess.AF",
+      "count": 2,
+      "mean_sec": 4.14,
+      "p95_sec": 4.63,
+      "max_sec": 4.63
+    },
+    {
+      "event": "kiti.home.homepage.party",
+      "count": 4,
+      "mean_sec": 4.0,
+      "p95_sec": 4.3,
+      "max_sec": 4.3
+    },
+    {
+      "event": "kiti.app.tech.logout",
+      "count": 1,
+      "mean_sec": 3.8,
+      "p95_sec": 3.8,
+      "max_sec": 3.8
+    },
+    {
+      "event": "kiti.img.load.status",
+      "count": 1,
+      "mean_sec": 3.69,
+      "p95_sec": 3.69,
+      "max_sec": 3.69
+    },
+    {
+      "event": "kiti.0.DailyActive.Common",
+      "count": 1,
+      "mean_sec": 3.65,
+      "p95_sec": 3.65,
+      "max_sec": 3.65
+    },
+    {
+      "event": "kiti.0.Login.Login",
+      "count": 1,
+      "mean_sec": 3.65,
+      "p95_sec": 3.65,
+      "max_sec": 3.65
+    },
+    {
+      "event": "kiti.web.page.success",
+      "count": 1,
+      "mean_sec": 3.6,
+      "p95_sec": 3.6,
+      "max_sec": 3.6
+    },
+    {
+      "event": "kiti.web.page.start",
+      "count": 2,
+      "mean_sec": 2.14,
+      "p95_sec": 2.15,
+      "max_sec": 2.15
+    }
+  ]
+}

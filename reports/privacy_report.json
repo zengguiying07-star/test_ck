@@ -1,0 +1,14 @@
+{
+  "events_scanned": 343,
+  "total_violations": 0,
+  "status": "PASS",
+  "summary": {
+    "critical": 0,
+    "warning": 0
+  },
+  "by_type": {},
+  "violations": {
+    "critical": [],
+    "warning": []
+  }
+}

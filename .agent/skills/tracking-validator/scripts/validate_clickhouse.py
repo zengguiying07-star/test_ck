@@ -251,23 +251,8 @@ def resolve_config(args):
 
 
 # ---------------------------------------------------------------------------
-# SSH tunnel
+# SSH tunnel (managed externally by run_pipeline.py via system OpenSSH)
 # ---------------------------------------------------------------------------
-
-def start_ssh_tunnel(args):
-    from sshtunnel import SSHTunnelForwarder
-
-    tunnel = SSHTunnelForwarder(
-        (args.ssh_host, int(args.ssh_port)),
-        ssh_username=args.ssh_user,
-        ssh_pkey=args.ssh_key if args.ssh_key else None,
-        remote_bind_address=(args.ssh_remote_host, int(args.ch_http_port)),
-        local_bind_address=("127.0.0.1", int(args.ch_http_port)),
-    )
-    tunnel.start()
-    print(f"[tunnel] localhost:{args.ch_http_port} → {args.ssh_host} → "
-          f"{args.ssh_remote_host}:{args.ch_http_port}")
-    return tunnel
 
 
 # ---------------------------------------------------------------------------
@@ -497,15 +482,7 @@ def fallback_query(ch: ClickHouseClient, table: str, event: dict,
 def main():
     args = parse_args()
     resolve_config(args)
-    tunnel = None
-
     try:
-        if not args.no_ssh_tunnel:
-            if not args.ssh_host or not args.ssh_user:
-                print("ERROR: --ssh-host/--ssh-user required, or set SSH_HOST/SSH_USER, or --no-ssh-tunnel")
-                sys.exit(1)
-            tunnel = start_ssh_tunnel(args)
-
         ch = ClickHouseClient(
             host="127.0.0.1",
             port=args.ch_http_port,
@@ -717,9 +694,7 @@ def main():
         print(f"[output] Report written to {args.output}")
 
     finally:
-        if tunnel:
-            tunnel.stop()
-            print("[tunnel] SSH tunnel closed")
+        pass
 
 
 if __name__ == "__main__":

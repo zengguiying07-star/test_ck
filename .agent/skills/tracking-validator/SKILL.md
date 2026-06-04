@@ -131,20 +131,18 @@ export CH_USER=ck_user_test CH_PASS='...' CH_TABLE_BUSINESS=kiti.zb_app_event_re
 
 ### 4.2 运行验证
 
-**方式一：脚本自动建立隧道**（需 `pip install sshtunnel`）
+SSH 隧道由 `run_pipeline.py` 自动管理（基于系统 OpenSSH，跨平台兼容）：
 
 ```bash
-python3 .agent/skills/tracking-validator/scripts/validate_clickhouse.py \
-  --input capture.ndjson
+python3 .agent/skills/tracking-validator/scripts/run_pipeline.py \
+  --input captures/<session>/raw/tracking_output.ndjson --platform both
 ```
 
-**方式二：手动建立隧道**
+如需单独运行 CH 对账（需先确保隧道已建立）：
 
 ```bash
-# 终端 1：建立 SSH 隧道
 ssh -f -N -L 8123:172.29.14.23:8123 ec2-user@18.185.9.137
 
-# 终端 2：运行验证
 python3 .agent/skills/tracking-validator/scripts/validate_clickhouse.py \
   --input capture.ndjson --no-ssh-tunnel
 ```
