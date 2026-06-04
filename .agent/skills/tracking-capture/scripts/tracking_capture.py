@@ -83,6 +83,15 @@ class CoverageTracker:
             index[key] = ev
         return index
 
+    @property
+    def spec_spms(self) -> set[str]:
+        """Return the set of SPMs defined in the spec (for filtering)."""
+        return {ev["spm"] for ev in self._spec.get("events", [])}
+
+    def is_in_spec(self, spm: str, action_name: str) -> bool:
+        """Check if a specific event matches the spec (spm-level or exact match)."""
+        return f"{spm}/{action_name}" in self._event_index
+
     def record_event(self, spm: str, action_name: str, platform: str | None) -> str:
         """Record a captured event. Returns log message for the terminal."""
         key = f"{spm}/{action_name}"
@@ -254,6 +263,10 @@ class TrackingCapture:
             "tracking_spec", str, "",
             "Path to capture_spec.json for real-time coverage tracking.",
         )
+        loader.add_option(
+            "tracking_spec_filter", bool, False,
+            "When True and spec is loaded, only write events matching spec SPMs to NDJSON.",
+        )
 
     def configure(self, updated):
         """Load spec when configuration is ready."""
@@ -396,6 +409,16 @@ class TrackingCapture:
             return
 
         body_text = flow.request.get_text()
+
+        # Spec-based filtering: only write events whose SPM is in the spec
+        spm, action = "", ""
+        if self._coverage:
+            spm, action = self._extract_event_identity(body_text)
+
+            if ctx.options.tracking_spec_filter and spm:
+                if spm not in self._coverage.spec_spms:
+                    return
+
         entry = {
             "url": flow.request.pretty_url,
             "method": flow.request.method,
@@ -417,11 +440,9 @@ class TrackingCapture:
         )
 
         # Coverage tracking
-        if self._coverage:
-            spm, action = self._extract_event_identity(body_text)
-            if spm and action:
-                msg = self._coverage.record_event(spm, action, platform_label)
-                ctx.log.info(f"[tracking-capture] {msg}")
+        if self._coverage and spm and action:
+            msg = self._coverage.record_event(spm, action, platform_label)
+            ctx.log.info(f"[tracking-capture] {msg}")
 
             if self._coverage.should_print_summary():
                 ctx.log.info(

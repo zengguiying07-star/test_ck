@@ -157,9 +157,36 @@ python3 .agent/skills/tracking-report-generator/scripts/generate_report.py \
 12. **总结** — 关键问题 Top 5 + 修复建议
 13. **质量自检** — 自动化检查清单（命名规范、失败态字段、action_name 规范等）
 
+## HTML 仪表盘模式
+
+除 Markdown 报告外，还支持生成**单文件 HTML 仪表盘**（零依赖，浏览器直开）：
+
+```bash
+python3 .agent/skills/tracking-report-generator/scripts/generate_html_report.py \
+  --bundle captures/<session>/report_bundle.json
+```
+
+仪表盘包含：
+- **6 个 KPI 卡片**：事件类型数、CH 入库率、上报成功率、延迟 P95、隐私问题、文档覆盖率
+- **事件平台分布**：环形图（双端/Android独有/iOS独有）
+- **延迟分布**：柱状图 + Mean/P95/P99 标注
+- **CH 对账详情**：一致率 + 差异字段 Top 10
+- **隐私合规**：CRITICAL/WARNING 分级告警卡片
+- **问题清单**：按严重程度排序的修复建议
+
+产物为单个 `.html` 文件，内嵌 Tailwind CSS + Chart.js（CDN），无需安装任何依赖。
+
+### 参数
+
+| 参数 | 说明 |
+|------|------|
+| `--bundle` | report_bundle.json 路径（必需） |
+| `--output` | 输出路径（默认：`reports/<session>_dashboard.html`）|
+| `--title` | 仪表盘标题 |
+
 ## 注意事项
 
-- `generate_report.py` 是纯数据聚合器，不重复分析逻辑
+- `generate_report.py`（Markdown）和 `generate_html_report.py`（HTML 仪表盘）可并行使用
 - 所有 diff 分析、CH 查询、文档合规检查均在上游脚本已完成
 - 输入文件可以混合 NDJSON 和 JSON 数组格式（自动检测）
 - `--compare` 文件来自 `compare_tracking.py` **重定向输出**（脚本默认输出到 stdout，需要用 `>` 保存）

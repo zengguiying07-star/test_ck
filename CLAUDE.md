@@ -7,7 +7,7 @@
 移动端埋点全链路验证工具，三阶段 Skill 架构：
 
 1. **`tracking-capture`** — 文档解析 + mitmproxy 抓包 + 实时覆盖率追踪
-2. **`tracking-validator`** — 跨平台对比 + ClickHouse 对账 + 增强检查（可靠性/实时性/隐私/漏斗）
+2. **`tracking-validator`** — 跨平台对比 + ClickHouse 对账 + 增强检查（可靠性/实时性/隐私/漏斗/覆盖率/频率/完整性）
 3. **`tracking-report-generator`** — 消费 JSON 产物，输出 Markdown 报告
 
 数据流：`埋点文档 + 手机流量 → NDJSON → report_bundle.json → Markdown`
@@ -26,7 +26,7 @@ tracking-validator:
     → convert_for_compare.py（事件去重 + 分组）
     → compare_tracking.py（跨平台差异对比）
     → validate_clickhouse.py（CH 逐字段对账，必须执行）
-    → run_all_checks.py（可靠性 / 实时性 / 隐私 / 漏斗）
+    → run_all_checks.py（可靠性 / 实时性 / 隐私 / 漏斗 / 覆盖率 / 频率 / 完整性）
       ↓ captures/<session>/report_bundle.json
 
 tracking-report-generator:
@@ -58,6 +58,9 @@ tracking-report-generator:
 | `check_timeliness.py` | clientTs→capture 延迟分布 |
 | `check_privacy.py` | 敏感信息明文扫描 |
 | `check_event_sequence.py` | 漏斗时序校验 |
+| `check_coverage.py` | spec-driven 漏报/误报检测 |
+| `check_frequency.py` | 重复上报 + 防抖 + 频率异常 |
+| `check_data_integrity.py` | 字段非空/值域/格式/类型一致性 |
 | `suggest_funnels.py` | 自动推断漏斗配置 |
 
 ### tracking-report-generator（`.agent/skills/tracking-report-generator/scripts/`）
