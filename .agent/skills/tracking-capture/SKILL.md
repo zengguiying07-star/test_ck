@@ -167,6 +167,21 @@ python3 .agent/skills/tracking-capture/scripts/analyze_doc.py \
 
 ## 阶段一：启动代理
 
+### 确定目标域名
+
+启动前必须确认 `tracking_domain`，按以下优先级：
+
+1. **`config/.env` 或 `.env`**：检查是否已配置 `TRACKING_DOMAIN`。如已配置，启动命令中可省略 `--set tracking_domain=`，addon 会自动读取环境变量
+2. **用户明确指定**：用户提供了域名则直接使用
+3. **询问用户**：以上都没有时，**必须询问用户**，不要猜测域名
+
+常用域名参考：
+
+| 环境 | 域名 |
+|------|------|
+| 测试环境 | `appzb.test.4dim.ai,appbak.test.4dim.ai` |
+| 生产环境 | `api-us.kaniugate.com,api.kaniugate.com` |
+
 ### 启动 mitmdump
 
 **无 spec 模式（基础）**：
@@ -175,7 +190,7 @@ python3 .agent/skills/tracking-capture/scripts/analyze_doc.py \
 mitmdump -p 8080 \
   --set listen_host=0.0.0.0 \
   -s .agent/skills/tracking-capture/scripts/tracking_capture.py \
-  --set tracking_domain=<目标域名> \
+  --set tracking_domain=<目标域名或省略以使用env> \
   --set tracking_output=tracking_output.ndjson
 ```
 
@@ -185,7 +200,7 @@ mitmdump -p 8080 \
 mitmdump -p 8080 \
   --set listen_host=0.0.0.0 \
   -s .agent/skills/tracking-capture/scripts/tracking_capture.py \
-  --set tracking_domain=<目标域名> \
+  --set tracking_domain=<目标域名或省略以使用env> \
   --set tracking_output=tracking_output.ndjson \
   --set tracking_spec=captures/<session>/capture_spec.json
 ```
@@ -195,7 +210,7 @@ mitmdump -p 8080 \
 | 参数 | 说明 |
 |------|------|
 | `listen_host=0.0.0.0` | 手机直连，无需转发器 |
-| `tracking_domain` | 只捕获此域名，逗号分隔多域名 |
+| `tracking_domain` | 只捕获此域名，逗号分隔多域名。未设置时自动从 `TRACKING_DOMAIN` 环境变量读取 |
 | `tracking_output` | 输出 NDJSON 文件名（自动存入 `captures/<session>/raw/`） |
 | `tracking_platform` | （可选）只抓单平台：`android` 或 `ios` |
 | `tracking_report_type` | （可选）只抓某类：`business`（reportV2）或 `tech`（reportTech） |
@@ -241,7 +256,7 @@ addon 自动从请求 header 识别平台，**一次启动同时支持两台手�
    - 最后触发结果事件（完成流程如登录）
 2. 观察覆盖率进度，引导用户补充遗漏
 3. 等待用户确认全部完成
-4. 停止 mitmdump（Ctrl+C）
+4. 停止 mitmdump：**必须使用 Ctrl+C（SIGINT）**，不要用 `kill -9`，否则覆盖率报告可能无法生成
 
 ### 停止时的覆盖率报告
 

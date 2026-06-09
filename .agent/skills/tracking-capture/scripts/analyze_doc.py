@@ -51,11 +51,24 @@ class MarkdownDocParser(DocParser):
     """Parser for Excel-exported Markdown tables (Kiti format)."""
 
     CATEGORY_KEYWORDS = {
-        "exposure": ["曝光", "展示", "show", "display", "expose"],
+        "exposure": [
+            "曝光", "展示", "show", "display", "expose",
+            "头像", "按钮", "入口", "列表", "面板", "窗口", "卡片", "横幅",
+            "icon", "btn", "panel", "avatar", "list", "entrance", "banner",
+            "气泡", "弹窗", "消息",
+        ],
         "click": ["点击", "click", "tap", "select", "选择", "confirm", "cancel"],
         "result": ["成功", "失败", "success", "fail", "完成", "error"],
         "duration": ["时长", "耗时", "duration", "cost"],
         "slide": ["滑动", "swipe", "slide"],
+    }
+
+    MODULE_CATEGORY_HINTS = {
+        "曝光": "exposure",
+        "展示": "exposure",
+        "show": "exposure",
+        "点击": "click",
+        "click": "click",
     }
 
     def parse(self, path: str) -> dict:
@@ -70,7 +83,9 @@ class MarkdownDocParser(DocParser):
         modules = self._extract_raw_modules(content)
         result = []
         for mod in modules:
-            events = self._extract_action_names(mod["raw_section"], mod["spm"])
+            events = self._extract_action_names(
+                mod["raw_section"], mod["spm"], mod["title"]
+            )
             result.append({
                 "name": mod["title"],
                 "spms": mod["spm"],
@@ -87,7 +102,9 @@ class MarkdownDocParser(DocParser):
 
         for mod in raw_modules:
             target_modules.append(mod["title"])
-            events = self._extract_action_names(mod["raw_section"], mod["spm"])
+            events = self._extract_action_names(
+                mod["raw_section"], mod["spm"], mod["title"]
+            )
             fields = self._extract_fields(mod["raw_section"])
 
             for event in events:
@@ -169,7 +186,8 @@ class MarkdownDocParser(DocParser):
 
         return modules
 
-    def _extract_action_names(self, section: str, spm_list: list[str]) -> list[dict]:
+    def _extract_action_names(self, section: str, spm_list: list[str],
+                               module_name: str = "") -> list[dict]:
         """Extract individual action_name events from a module section."""
         events = []
         primary_spm = spm_list[0] if spm_list else ""
@@ -257,7 +275,7 @@ class MarkdownDocParser(DocParser):
 
             label = self._extract_label(raw_desc)
             description = self._clean_description(raw_desc)
-            category = self._infer_category(raw_desc)
+            category = self._infer_category(raw_desc, module_name)
 
             # Use English label as action_name if available (matches app behavior),
             # fall back to numeric code for Chinese-only events
@@ -345,12 +363,16 @@ class MarkdownDocParser(DocParser):
         # Remove leading/trailing whitespace and punctuation
         return cleaned.strip().rstrip("；;。.")
 
-    def _infer_category(self, desc: str) -> str:
-        """Infer event category from description text."""
+    def _infer_category(self, desc: str, module_name: str = "") -> str:
+        """Infer event category from description text, with module-name fallback."""
         desc_lower = desc.lower()
         for category, keywords in self.CATEGORY_KEYWORDS.items():
             if any(kw in desc_lower for kw in keywords):
                 return category
+        if module_name:
+            for hint_kw, hint_cat in self.MODULE_CATEGORY_HINTS.items():
+                if hint_kw in module_name:
+                    return hint_cat
         return "other"
 
     def _generate_trigger_hint(self, description: str, category: str) -> str:
@@ -390,7 +412,14 @@ class MarkdownDocParser(DocParser):
         # Reject version-like patterns
         if re.match(r"^\d+\.\d+", text):
             return False
-        return bool(re.match(r"^[a-zA-Z_][a-zA-Z0-9_-]*$", text))
+        if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_-]*$", text):
+            return False
+        # Reject PascalCase single words without underscore (likely person names
+        # or example data values, e.g. "Laura", "Alicia")
+        if (re.match(r"^[A-Z][a-z]+$", text)
+                and "_" not in text and len(text) < 15):
+            return False
+        return True
 
     def _extract_condition(self, desc: str) -> str:
         """Extract condition clause like '当action为2/7时上报'."""
@@ -624,7 +653,9 @@ def main():
 
         all_events = []
         for mod in filtered_modules:
-            events = md_parser._extract_action_names(mod["raw_section"], mod["spm"])
+            events = md_parser._extract_action_names(
+                mod["raw_section"], mod["spm"], mod["title"]
+            )
             fields = md_parser._extract_fields(mod["raw_section"])
             for event in events:
                 event["fields"] = md_parser._match_fields_to_event(

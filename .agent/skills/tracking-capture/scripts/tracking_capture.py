@@ -237,6 +237,7 @@ class TrackingCapture:
         self._resolved_output: str | None = None
         self._coverage: CoverageTracker | None = None
         self._session_dir: str | None = None
+        self._atexit_registered = False
 
     def load(self, loader):
         loader.add_option(
@@ -269,7 +270,16 @@ class TrackingCapture:
         )
 
     def configure(self, updated):
-        """Load spec when configuration is ready."""
+        """Load spec and apply env-based defaults when configuration is ready."""
+        if "tracking_domain" in updated:
+            if not ctx.options.tracking_domain:
+                env_domain = self._load_env_var("TRACKING_DOMAIN")
+                if env_domain:
+                    ctx.options.tracking_domain = env_domain
+                    ctx.log.info(
+                        f"[tracking-capture] Domain from env: {env_domain}"
+                    )
+
         if "tracking_spec" in updated:
             spec_path = ctx.options.tracking_spec
             if spec_path and Path(spec_path).exists():
@@ -279,28 +289,77 @@ class TrackingCapture:
                     ctx.log.info(
                         f"[tracking-capture] Spec loaded: {total} expected events"
                     )
+                    if not self._atexit_registered:
+                        atexit.register(self._atexit_handler)
+                        self._atexit_registered = True
                 except Exception as e:
                     ctx.log.warn(f"[tracking-capture] Failed to load spec: {e}")
 
+    @staticmethod
+    def _load_env_var(name: str) -> str:
+        """Read var from os.environ, falling back to config/.env and .env files."""
+        val = os.environ.get(name, "")
+        if val:
+            return val
+        for env_path in ("config/.env", ".env"):
+            p = Path(env_path)
+            if not p.exists():
+                script_dir = Path(__file__).resolve().parent
+                for _ in range(5):
+                    candidate = script_dir / env_path
+                    if candidate.exists():
+                        p = candidate
+                        break
+                    if script_dir.parent == script_dir:
+                        break
+                    script_dir = script_dir.parent
+            if p.exists():
+                for line in p.read_text(encoding="utf-8").splitlines():
+                    line = line.strip()
+                    if line.startswith("#") or "=" not in line:
+                        continue
+                    key, _, value = line.partition("=")
+                    if key.strip() == name:
+                        return value.strip()
+        return ""
+
+    def _get_session_dir(self) -> str:
+        session_dir = self._session_dir or ""
+        if not session_dir and self._resolved_output:
+            out_path = Path(self._resolved_output)
+            if out_path.parent.name == "raw":
+                session_dir = str(out_path.parent.parent)
+        return session_dir
+
     def done(self):
         """Called when mitmproxy shuts down — output coverage report."""
-        if self._coverage:
-            # Determine session directory
-            session_dir = self._session_dir or ""
-            if not session_dir and self._resolved_output:
-                # Infer from output path: .../captures/<session>/raw/file.ndjson
-                out_path = Path(self._resolved_output)
-                if out_path.parent.name == "raw":
-                    session_dir = str(out_path.parent.parent)
+        self._write_coverage_report(use_ctx_log=True)
 
-            if session_dir:
+    def _atexit_handler(self):
+        """Fallback for when done() is not called (e.g. kill signal)."""
+        self._write_coverage_report(use_ctx_log=False)
+
+    def _write_coverage_report(self, use_ctx_log: bool = True):
+        if not self._coverage:
+            return
+        session_dir = self._get_session_dir()
+        if session_dir:
+            try:
                 report_path = self._coverage.generate_report(session_dir)
-                ctx.log.info(
-                    f"[tracking-capture] Coverage report: {report_path}"
-                )
-
+                if use_ctx_log:
+                    ctx.log.info(
+                        f"[tracking-capture] Coverage report: {report_path}"
+                    )
+            except Exception:
+                pass
+        try:
             final = self._coverage.print_final_report()
-            ctx.log.info(final)
+            if use_ctx_log:
+                ctx.log.info(final)
+            else:
+                print(final)
+        except Exception:
+            pass
 
     def _resolve_output_path(self) -> str:
         """Resolve output path, auto-creating captures/<session>/raw/ if needed."""
@@ -365,19 +424,18 @@ class TrackingCapture:
 
         return False
 
-    def _extract_event_identity(self, body_text: str) -> tuple[str, str]:
-        """Extract (spm, action_name) from request body for coverage tracking."""
+    def _extract_all_events(self, body_text: str) -> list[tuple[str, str]]:
+        """Extract all (spm, action_name) pairs from request body."""
         if not body_text:
-            return ("", "")
+            return []
         try:
             data = json.loads(body_text)
         except (json.JSONDecodeError, TypeError):
-            return ("", "")
+            return []
 
-        # Handle both single event and list of events
-        events = data if isinstance(data, list) else [data]
+        items = data if isinstance(data, list) else [data]
         results = []
-        for item in events:
+        for item in items:
             if not isinstance(item, dict):
                 continue
             spm = item.get("spm", "")
@@ -385,7 +443,7 @@ class TrackingCapture:
             if spm and action:
                 results.append((spm, action))
 
-        return results[0] if results else ("", "")
+        return results
 
     def response(self, flow: http.HTTPFlow):
         if not self._is_tracking(flow):
@@ -410,14 +468,15 @@ class TrackingCapture:
 
         body_text = flow.request.get_text()
 
-        # Spec-based filtering: only write events whose SPM is in the spec
-        spm, action = "", ""
+        all_events: list[tuple[str, str]] = []
         if self._coverage:
-            spm, action = self._extract_event_identity(body_text)
+            all_events = self._extract_all_events(body_text)
 
-            if ctx.options.tracking_spec_filter and spm:
-                if spm not in self._coverage.spec_spms:
-                    return
+        # Spec-based filtering: skip request if none of its events match spec SPMs
+        if self._coverage and ctx.options.tracking_spec_filter and all_events:
+            spec_spms = self._coverage.spec_spms
+            if not any(spm in spec_spms for spm, _ in all_events):
+                return
 
         entry = {
             "url": flow.request.pretty_url,
@@ -439,10 +498,11 @@ class TrackingCapture:
             f"[{report_type or '?'}] {entry['method']} {entry['url']}"
         )
 
-        # Coverage tracking
-        if self._coverage and spm and action:
-            msg = self._coverage.record_event(spm, action, platform_label)
-            ctx.log.info(f"[tracking-capture] {msg}")
+        # Coverage tracking — process ALL events in the batch
+        if self._coverage and all_events:
+            for spm, action in all_events:
+                msg = self._coverage.record_event(spm, action, platform_label)
+                ctx.log.info(f"[tracking-capture] {msg}")
 
             if self._coverage.should_print_summary():
                 ctx.log.info(
