@@ -242,7 +242,7 @@ def resolve_config(args):
     args.ssh_host = args.ssh_host or env.get("SSH_HOST")
     args.ssh_user = args.ssh_user or env.get("SSH_USER")
     args.ssh_port = args.ssh_port or env.get("SSH_PORT", "22")
-    args.ssh_key = args.ssh_key or env.get("SSH_KEY", os.path.expanduser("~/.ssh/id_rsa"))
+    args.ssh_key = os.path.expanduser(args.ssh_key or env.get("SSH_KEY", "~/.ssh/id_rsa"))
     args.ssh_remote_host = args.ssh_remote_host or env.get("SSH_REMOTE", "127.0.0.1")
 
     if not args.ch_pass:

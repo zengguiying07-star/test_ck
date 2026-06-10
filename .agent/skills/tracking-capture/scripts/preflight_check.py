@@ -169,7 +169,7 @@ def check_lan_ip() -> dict[str, str]:
 
 
 def check_ssh_key() -> dict[str, str]:
-    key_path = os.environ.get("SSH_KEY", os.path.expanduser("~/.ssh/id_rsa"))
+    key_path = os.path.expanduser(os.environ.get("SSH_KEY", "~/.ssh/id_rsa"))
     if os.path.isfile(key_path):
         return {"status": "pass", "detail": key_path, "remedy": ""}
     return {

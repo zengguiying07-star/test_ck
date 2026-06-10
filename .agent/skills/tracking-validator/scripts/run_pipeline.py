@@ -90,6 +90,17 @@ def is_port_open(host: str, port: int, timeout: float = 2.0) -> bool:
         return False
 
 
+def resolve_ssh_key() -> str | None:
+    """Return expanded SSH private key path, or None to use OpenSSH defaults."""
+    explicit = "SSH_KEY" in os.environ
+    key_path = os.path.expanduser(os.environ.get("SSH_KEY", "~/.ssh/id_rsa"))
+    if os.path.isfile(key_path):
+        return key_path
+    if explicit:
+        print(f"[tunnel] ERROR: SSH_KEY not found: {key_path}")
+    return None
+
+
 def ensure_ssh_tunnel(local_port: int = 8123) -> bool:
     """Ensure SSH tunnel to ClickHouse is running. Returns True if ready."""
     if is_port_open("127.0.0.1", local_port):
@@ -107,13 +118,26 @@ def ensure_ssh_tunnel(local_port: int = 8123) -> bool:
     remote_host, _, remote_port = ssh_remote.partition(":")
     remote_port = remote_port or "8123"
 
-    print(f"[tunnel] Starting SSH tunnel: localhost:{local_port} → {ssh_remote} via {ssh_user}@{ssh_host}")
+    ssh_key = resolve_ssh_key()
+    if "SSH_KEY" in os.environ and ssh_key is None:
+        return False
+
+    key_info = f" (key: {ssh_key})" if ssh_key else ""
+    print(f"[tunnel] Starting SSH tunnel: localhost:{local_port} → {ssh_remote} via {ssh_user}@{ssh_host}{key_info}")
     try:
+        cmd = [
+            "ssh", "-f", "-N",
+            "-o", "StrictHostKeyChecking=no",
+            "-o", "ServerAliveInterval=60",
+        ]
+        if ssh_key:
+            cmd.extend(["-i", ssh_key])
+        cmd.extend([
+            "-L", f"{local_port}:{remote_host}:{remote_port}",
+            f"{ssh_user}@{ssh_host}",
+        ])
         subprocess.Popen(
-            ["ssh", "-f", "-N", "-o", "StrictHostKeyChecking=no",
-             "-o", "ServerAliveInterval=60",
-             "-L", f"{local_port}:{remote_host}:{remote_port}",
-             f"{ssh_user}@{ssh_host}"],
+            cmd,
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
         )
         for _ in range(10):
