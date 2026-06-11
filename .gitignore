@@ -6,6 +6,6 @@ captures/
 *.ndjson
 
 # 配置文件（保护敏感信息）
-.env
-config/.env
-!config/.env.example
+kiti-ai-tracking-master.md
+tracking_report_preview.md
+reprts/
