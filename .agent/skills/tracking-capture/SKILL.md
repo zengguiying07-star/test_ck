@@ -152,6 +152,7 @@ python3 .agent/skills/tracking-capture/scripts/analyze_doc.py \
       }
     }
   ],
+  "include_tech": false,
   "summary": {"total_events": 35, "by_category": {"exposure": 9, "click": 20, "other": 6}},
   "common_fields": ["spm", "traceId", "uid", "platform", "action_name"]
 }
@@ -162,6 +163,7 @@ python3 .agent/skills/tracking-capture/scripts/analyze_doc.py \
 - `action_num`：文档中的原始编号（仅作参考）
 - `fields`：从模块级提取的字段定义，同一模块下所有事件共享
 - `category`：自动推断的事件类别（`exposure` / `click` / `slide` / `result` / `other`）
+- `include_tech`：自动检测文档中是否含技术 SPM（`*.tech.*`），用于下游自动开启技术埋点抓取
 
 ---
 
@@ -214,11 +216,17 @@ mitmdump -p 8080 \
 | `tracking_output` | 输出 NDJSON 文件名（自动存入 `captures/<session>/raw/`） |
 | `tracking_platform` | （可选）只抓单平台：`android` 或 `ios` |
 | `tracking_report_type` | （可选）只抓某类：`business`（reportV2）或 `tech`（reportTech） |
+| `tracking_include_tech` | （可选）设为 `true` 时抓取技术埋点（reportTech），默认 `false` 仅抓业务埋点。加载含 tech SPM 的 spec 时自动开启 |
 | `tracking_session` | （可选）指定 session 名，默认自动生成 `YYYY-MM-DD_HHMM` |
 | `tracking_spec` | （可选）capture_spec.json 路径，启用实时覆盖率追踪 |
 | `tracking_spec_filter` | （可选）设为 `true` 时，仅写入 spec 中定义的 SPM 事件，过滤无关噪音 |
 
 **自动目录组织**：当 `tracking_output` 为简单文件名时，addon 自动创建 `captures/<session>/raw/` 并将文件输出到该位置。
+
+> **默认行为变更**：技术埋点（`reportTech`）默认不抓取。仅在以下条件之一满足时抓取：
+> - `capture_spec.json` 中包含 tech SPM（如 `kiti.app.tech.*`），自动开启
+> - 用户显式 `--set tracking_include_tech=true`
+> - 用户显式 `--set tracking_report_type=tech`
 
 addon 自动识别：
 - **平台**：header `platform` 字段（`1`=Android, `2`=iOS）→ `_platform` 字段

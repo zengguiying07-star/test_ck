@@ -109,8 +109,12 @@ def load_env_file():
         
         if not example_path.exists():
             config_dir.mkdir(parents=True, exist_ok=True)
-            example_content = """# ClickHouse 配置模板
+            example_content = """\
+# 项目配置模板
 # 复制此文件为 .env 并填入实际值
+
+# 埋点抓包 — 目标域名（逗号分隔多域名）
+TRACKING_DOMAIN=appzb.test.4dim.ai,appbak.test.4dim.ai
 
 # ClickHouse 认证
 CH_USER=ck_user_test
@@ -121,10 +125,10 @@ CH_TABLE_BUSINESS=kiti.zb_app_event_report_new
 CH_TABLE_TECH=kiti.zb_app_tech_event_report
 
 # SSH 隧道配置（用于连接内网 ClickHouse）
-SSH_HOST=your-jump-host
+SSH_HOST=18.185.9.137
 SSH_USER=ec2-user
-SSH_REMOTE=clickhouse-internal-ip
-# SSH_KEY=~/.ssh/id_rsa  # 可选，默认使用 ~/.ssh/id_rsa
+SSH_REMOTE=172.29.14.23
+SSH_KEY=
 """
             with open(example_path, "w") as f:
                 f.write(example_content)
@@ -224,6 +228,8 @@ def parse_args():
     p.add_argument("--exclude-events", nargs="*", default=[],
                    help="Event spm/action_name patterns to exclude from validation "
                         "(e.g., kiti.app.tech.http)")
+    p.add_argument("--exclude-report-type", nargs="*", default=[],
+                   help="Exclude events by report type (e.g., tech)")
     return p.parse_args()
 
 
@@ -512,6 +518,15 @@ def main():
             excluded = original_count - len(events)
             if excluded:
                 print(f"[exclude] Removed {excluded} events matching: {', '.join(args.exclude_events)}")
+
+        # Exclude events by report type (e.g., tech)
+        if args.exclude_report_type:
+            exclude_types = {t.lower() for t in args.exclude_report_type}
+            before = len(events)
+            events = [e for e in events if e.get("_report_type") not in exclude_types]
+            removed = before - len(events)
+            if removed:
+                print(f"[filter] Removed {removed} events with report_type in {args.exclude_report_type}")
 
         ignore = {f.lower() for f in (args.ignore_fields or [])}
         match_key = args.match_key

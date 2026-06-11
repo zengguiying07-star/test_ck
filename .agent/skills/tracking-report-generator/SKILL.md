@@ -126,6 +126,7 @@ python3 .agent/skills/tracking-report-generator/scripts/generate_report.py \
     "reliability": "reports/reliability_report.json",
     ...
   },
+  "include_tech": false,
   "checks_summary": {"reliability": "pass", "privacy": "pass", ...}
 }
 ```
@@ -143,7 +144,7 @@ python3 .agent/skills/tracking-report-generator/scripts/generate_report.py \
 
 生成的完整报告包含（按可用数据自动裁剪）：
 
-1. **概览** — Android/iOS 事件计数（按业务/技术拆分），匹配/仅单平台事件数
+1. **概览** — Android/iOS 事件计数（按业务/技术拆分），匹配/仅单平台事件数。当 `include_tech=false`（默认）时不统计技术埋点
 2. **逐事件分析** — 仅列出有差异的事件，包含跨平台参数对比、文档合规、CH 字段差异
 3. **仅某平台的事件** — Android 独有 / iOS 独有事件列表
 4. **重复事件检测** — 重复 traceId 统计

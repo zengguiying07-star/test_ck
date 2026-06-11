@@ -268,6 +268,10 @@ class TrackingCapture:
             "tracking_spec_filter", bool, False,
             "When True and spec is loaded, only write events matching spec SPMs to NDJSON.",
         )
+        loader.add_option(
+            "tracking_include_tech", bool, False,
+            "Include tech events (reportTech). Default: skip tech, only capture business.",
+        )
 
     def configure(self, updated):
         """Load spec and apply env-based defaults when configuration is ready."""
@@ -292,6 +296,17 @@ class TrackingCapture:
                     if not self._atexit_registered:
                         atexit.register(self._atexit_handler)
                         self._atexit_registered = True
+
+                    # Auto-enable tech capture if spec contains tech SPMs
+                    if not ctx.options.tracking_include_tech:
+                        with open(spec_path, encoding="utf-8") as f:
+                            spec_data = json.load(f)
+                        if spec_data.get("include_tech"):
+                            ctx.options.tracking_include_tech = True
+                            ctx.log.info(
+                                "[tracking-capture] Spec contains tech SPMs, "
+                                "auto-enabling tech capture"
+                            )
                 except Exception as e:
                     ctx.log.warn(f"[tracking-capture] Failed to load spec: {e}")
 
@@ -464,6 +479,12 @@ class TrackingCapture:
 
         type_target = ctx.options.tracking_report_type
         if type_target and report_type != type_target.lower():
+            return
+
+        # Default: skip tech events unless explicitly included
+        if (report_type == "tech"
+                and not ctx.options.tracking_include_tech
+                and not type_target):
             return
 
         body_text = flow.request.get_text()

@@ -118,11 +118,14 @@ class MarkdownDocParser(DocParser):
             cat = ev.get("category", "other")
             by_category[cat] = by_category.get(cat, 0) + 1
 
+        has_tech = any(".tech." in ev.get("spm", "") for ev in all_events)
+
         return {
             "version": "1.0",
             "source_doc": Path(source_path).name if source_path else "",
             "generated_at": datetime.now().isoformat(timespec="seconds"),
             "target_modules": target_modules,
+            "include_tech": has_tech,
             "events": all_events,
             "summary": {
                 "total_events": len(all_events),

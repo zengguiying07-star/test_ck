@@ -1,0 +1,6 @@
+{
+  "reliability": "/Users/Admin/Desktop/mitmproxy_mcp/reports/reliability_report.json",
+  "timeliness": "/Users/Admin/Desktop/mitmproxy_mcp/reports/timeliness_report.json",
+  "privacy": "/Users/Admin/Desktop/mitmproxy_mcp/reports/privacy_report.json",
+  "sequence": "/Users/Admin/Desktop/mitmproxy_mcp/reports/sequence_report.json"
+}

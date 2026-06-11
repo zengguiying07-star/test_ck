@@ -14,7 +14,9 @@ Usage:
     [--output-dir <dir>] \\
     [--title "报告标题"]
 
-ClickHouse validation is mandatory by default (requires .env with CH credentials).
+ClickHouse validation is mandatory (requires config/.env with CH credentials).
+If config/.env is missing, it is auto-created from template; placeholder values
+trigger interactive prompts. Pipeline aborts if credentials cannot be resolved.
 SSH tunnel is auto-managed: checks if port 8123 is open, starts tunnel if needed.
 Output: report_bundle.json + various JSON artifacts in captures/<session>/.
 """
@@ -31,6 +33,30 @@ from datetime import datetime
 from pathlib import Path
 
 SCRIPTS_DIR = Path(__file__).parent
+
+DEFAULT_ENV_TEMPLATE = """\
+# 项目配置模板
+# 复制此文件为 .env 并填入实际值
+
+# 埋点抓包 — 目标域名（逗号分隔多域名）
+TRACKING_DOMAIN=appzb.test.4dim.ai,appbak.test.4dim.ai
+
+# ClickHouse 认证
+CH_USER=ck_user_test
+CH_PASS=your-password-here
+
+# ClickHouse 表名
+CH_TABLE_BUSINESS=kiti.zb_app_event_report_new
+CH_TABLE_TECH=kiti.zb_app_tech_event_report
+
+# SSH 隧道配置（用于连接内网 ClickHouse）
+SSH_HOST=18.185.9.137
+SSH_USER=ec2-user
+SSH_REMOTE=172.29.14.23
+SSH_KEY=
+"""
+
+PLACEHOLDER_VALUES = {"your-password-here", ""}
 
 
 def find_project_root() -> Path:
@@ -71,13 +97,90 @@ def load_env_file():
     print("[config] No .env file found (checked project root and config/)")
 
 
-def check_ch_env() -> bool:
-    """Check if ClickHouse credentials are available."""
-    required = ["CH_USER", "CH_PASS"]
-    missing = [k for k in required if not os.environ.get(k)]
-    if missing:
-        print(f"[ch] Missing env vars: {', '.join(missing)}")
-        return False
+def _parse_env(env_path: Path) -> dict[str, str]:
+    """Parse a .env file into a dict, ignoring comments and blank lines."""
+    result = {}
+    with open(env_path) as f:
+        for line in f:
+            line = line.strip()
+            if not line or line.startswith("#"):
+                continue
+            if "=" in line:
+                key, _, value = line.partition("=")
+                result[key.strip()] = value.strip()
+    return result
+
+
+def _update_env_file(env_path: Path, updates: dict[str, str]) -> None:
+    """Update specific keys in a .env file, preserving comments and order."""
+    lines = env_path.read_text().splitlines(keepends=True)
+    remaining = dict(updates)
+    new_lines: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            key = stripped.partition("=")[0].strip()
+            if key in remaining:
+                new_lines.append(f"{key}={remaining.pop(key)}\n")
+                continue
+        new_lines.append(line if line.endswith("\n") else line + "\n")
+    for key, value in remaining.items():
+        new_lines.append(f"{key}={value}\n")
+    env_path.write_text("".join(new_lines))
+
+
+def ensure_env_config() -> bool:
+    """Ensure config/.env exists and contains valid CH/SSH credentials.
+
+    - Missing file: auto-create from .env.example or built-in template, then exit.
+    - Placeholder values: interactively prompt user to fill in, write back.
+    - Non-interactive terminal with missing values: abort with clear message.
+    """
+    project_root = find_project_root()
+    env_path = project_root / "config" / ".env"
+    example_path = project_root / "config" / ".env.example"
+
+    if not env_path.exists():
+        env_path.parent.mkdir(parents=True, exist_ok=True)
+        if example_path.exists():
+            shutil.copy2(str(example_path), str(env_path))
+            print(f"[config] 已从模板创建 {env_path}")
+        else:
+            env_path.write_text(DEFAULT_ENV_TEMPLATE)
+            print(f"[config] 已创建默认配置 {env_path}")
+        print(f"[config] *** 请编辑 {env_path} 填入实际凭证后重新运行 ***")
+        sys.exit(1)
+
+    config = _parse_env(env_path)
+    missing: list[tuple[str, str]] = []
+
+    if not config.get("CH_PASS") or config["CH_PASS"] in PLACEHOLDER_VALUES:
+        missing.append(("CH_PASS", "ClickHouse 密码"))
+    if not config.get("SSH_KEY"):
+        missing.append(("SSH_KEY", "SSH 私钥路径（如 ~/.ssh/id_rsa）"))
+
+    if not missing:
+        return True
+
+    if not sys.stdin.isatty():
+        print("[config] ERROR: 以下配置缺失且当前非交互终端，无法提示输入:")
+        for key, desc in missing:
+            print(f"  - {key}: {desc}")
+        print(f"  请编辑 {env_path} 补全后重新运行")
+        sys.exit(1)
+
+    print(f"[config] 检测到 {len(missing)} 项配置需要补全:")
+    updates: dict[str, str] = {}
+    for key, desc in missing:
+        value = input(f"  请输入 {desc} ({key}): ").strip()
+        if not value:
+            print(f"  ERROR: {key} 不能为空，CH 对账为必选项")
+            sys.exit(1)
+        updates[key] = value
+        os.environ[key] = value
+
+    _update_env_file(env_path, updates)
+    print(f"[config] 已更新 {env_path}")
     return True
 
 
@@ -199,7 +302,7 @@ def main():
     parser.add_argument("--output-dir", "-d",
                         help="Output directory (default: same dir as input)")
     parser.add_argument("--skip-ch", action="store_true",
-                        help="Skip ClickHouse validation")
+                        help="(Deprecated) CH validation is now mandatory")
     parser.add_argument("--skip-compare", action="store_true",
                         help="Skip cross-platform comparison")
     parser.add_argument("--skip-checks", action="store_true",
@@ -214,7 +317,15 @@ def main():
                         help="Report title (stored in bundle for report generator)")
     parser.add_argument("--doc",
                         help="Tracking doc JSON for compliance check (auto-detected from capture_spec.json)")
+    parser.add_argument("--include-tech", action="store_true",
+                        help="Include tech events in validation (default: skip)")
     args = parser.parse_args()
+
+    if args.skip_ch:
+        print("[WARNING] --skip-ch 已废弃，CH 对账为必选项。仍将跳过本次执行。")
+
+    if not args.skip_ch:
+        ensure_env_config()
 
     input_path = Path(args.input).resolve()
     if not input_path.exists():
@@ -259,6 +370,19 @@ def main():
 
     output_dir.mkdir(parents=True, exist_ok=True)
 
+    # Auto-detect include_tech from capture_spec.json
+    if not args.include_tech:
+        spec_path = output_dir / "capture_spec.json"
+        if spec_path.exists():
+            try:
+                with open(spec_path) as f:
+                    spec = json.load(f)
+                if spec.get("include_tech"):
+                    args.include_tech = True
+                    print("[auto] capture_spec contains tech SPMs, including tech events")
+            except (json.JSONDecodeError, OSError):
+                pass
+
     print("=" * 60)
     print("  Mobile Tracking Validation Pipeline")
     print("=" * 60)
@@ -266,7 +390,7 @@ def main():
     print(f"  Platform: {args.platform}")
     print(f"  Output:   {output_dir}")
     print(f"  Options:  skip-ch={args.skip_ch}, skip-compare={args.skip_compare}, "
-          f"skip-checks={args.skip_checks}")
+          f"skip-checks={args.skip_checks}, include-tech={args.include_tech}")
     print("=" * 60)
 
     # Ensure subdirectories exist
@@ -365,12 +489,8 @@ def main():
     ch_output = reports_dir / "validation_report.json"
     ch_success = False
     if args.skip_ch:
-        print(f"\n[stage 4] SKIP — user explicitly requested --skip-ch")
-    elif not check_ch_env():
-        print(f"\n[stage 4] BLOCKED — ClickHouse credentials missing")
-        print(f"  Provide CH_USER/CH_PASS in .env or environment")
+        print(f"\n[stage 4] SKIP — --skip-ch (deprecated)")
     else:
-        # Ensure SSH tunnel is available
         tunnel_ok = ensure_ssh_tunnel(local_port=int(os.environ.get("CH_HTTP_PORT", "8123")))
         if not tunnel_ok:
             print(f"  WARNING: SSH tunnel unavailable, CH validation may fail")
@@ -386,15 +506,20 @@ def main():
         ]
         for pattern in args.exclude_events:
             ch_cmd.extend(["--exclude-events", pattern])
+        if not args.include_tech:
+            ch_cmd.extend(["--exclude-report-type", "tech"])
 
         ch_success, _ = run_stage(4, "ClickHouse validation", ch_cmd)
 
     # Stage 5: Enhanced checks
     if not args.skip_checks:
-        run_stage(5, "Enhanced validation checks", [
+        checks_cmd = [
             sys.executable, str(SCRIPTS_DIR / "run_all_checks.py"),
             str(input_path)
-        ])
+        ]
+        if not args.include_tech:
+            checks_cmd.extend(["--exclude-report-type", "tech"])
+        run_stage(5, "Enhanced validation checks", checks_cmd)
         # run_all_checks writes to reports/ — auto-detected by generate_report
     else:
         print(f"\n[stage 5] SKIP — user requested --skip-checks")
@@ -456,10 +581,12 @@ def main():
         },
         "checks_summary": checks_summary,
         "capture_coverage": coverage_info,
+        "include_tech": args.include_tech,
         "pipeline_info": {
             "skip_ch": args.skip_ch,
             "skip_compare": args.skip_compare,
             "skip_checks": args.skip_checks,
+            "include_tech": args.include_tech,
             "ch_wait": args.ch_wait,
             "exclude_events": args.exclude_events,
         },

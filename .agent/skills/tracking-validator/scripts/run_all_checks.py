@@ -41,6 +41,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -129,6 +130,8 @@ def main():
                         help="Timeliness delay threshold in seconds (default: 30)")
     parser.add_argument("--skip", nargs="*", default=[],
                         help="Checks to skip: reliability, timeliness, privacy, sequence, coverage, frequency, integrity")
+    parser.add_argument("--exclude-report-type", nargs="*", default=[],
+                        help="Exclude events by report type before running checks (e.g., tech)")
     args = parser.parse_args()
 
     # Resolve paths
@@ -140,6 +143,29 @@ def main():
 
     reports_dir = session_dir / "reports"
     reports_dir.mkdir(parents=True, exist_ok=True)
+
+    # Pre-filter: exclude events by report type (e.g., tech)
+    _temp_file = None
+    if args.exclude_report_type:
+        exclude_types = {t.lower() for t in args.exclude_report_type}
+        filtered_path = reports_dir / f"_filtered_input.ndjson"
+        total, kept = 0, 0
+        with open(input_file) as fin, open(filtered_path, "w") as fout:
+            for line in fin:
+                total += 1
+                try:
+                    entry = json.loads(line)
+                    if entry.get("_report_type") in exclude_types:
+                        continue
+                except (json.JSONDecodeError, TypeError):
+                    pass
+                fout.write(line)
+                kept += 1
+        removed = total - kept
+        if removed:
+            print(f"[filter] Pre-filtered {removed}/{total} events with report_type in {args.exclude_report_type}")
+        input_file = filtered_path
+        _temp_file = filtered_path
 
     print(f"Session: {session_dir}")
     print(f"Input:   {input_file}")
@@ -324,6 +350,10 @@ def main():
         print(f"\nReport artifacts:")
         for check_type, path in results_manifest.items():
             print(f"  {check_type}: {path}")
+
+    # Cleanup temp filtered file
+    if _temp_file and _temp_file.exists():
+        _temp_file.unlink()
 
     # Exit with failure code if any check failed
     if failed > 0:

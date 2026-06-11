@@ -116,6 +116,10 @@ def apply_bundle(args):
             print(f"[bundle] artifact '{bundle_key}' not found: {abs_path}",
                   file=sys.stderr)
 
+    # Propagate include_tech flag
+    if not hasattr(args, "include_tech"):
+        args.include_tech = bundle.get("include_tech", False)
+
     print(f"[bundle] Loaded from {bundle_path}", file=sys.stderr)
 
 
@@ -231,10 +235,12 @@ def load_json(path: str):
     return None
 
 
-def count_capture(path: str, platform_label: str = "") -> dict:
+def count_capture(path: str, platform_label: str = "",
+                  include_tech: bool = True) -> dict:
     """Count events per platform and report type from raw capture file.
 
     platform_label: fallback when _platform field is missing ("android" or "ios").
+    include_tech: when False, skip tech events from counts entirely.
 
     Returns dict with keys:
       android, ios, android_business, android_tech, ios_business, ios_tech
@@ -259,6 +265,9 @@ def count_capture(path: str, platform_label: str = "") -> dict:
                 report_type = "business"
             else:
                 report_type = "unknown"
+
+        if not include_tech and report_type == "tech":
+            continue
 
         # Count events inside request_body (may be a list)
         body_str = entry.get("request_body", "")
@@ -1070,20 +1079,23 @@ def main():
         args.title = "埋点验证报告"
 
     # Load inputs (all optional now)
+    inc_tech = getattr(args, "include_tech", True)
     capture_counts = {
         "android": 0, "ios": 0,
         "android_business": 0, "android_tech": 0,
         "ios_business": 0, "ios_tech": 0,
     }
     if args.android:
-        android_counts = count_capture(args.android, "android")
+        android_counts = count_capture(args.android, "android",
+                                       include_tech=inc_tech)
         capture_counts.update({
             "android": android_counts["android"],
             "android_business": android_counts["android_business"],
             "android_tech": android_counts["android_tech"],
         })
     if args.ios:
-        ios_counts = count_capture(args.ios, "ios")
+        ios_counts = count_capture(args.ios, "ios",
+                                   include_tech=inc_tech)
         capture_counts.update({
             "ios": ios_counts["ios"],
             "ios_business": ios_counts["ios_business"],

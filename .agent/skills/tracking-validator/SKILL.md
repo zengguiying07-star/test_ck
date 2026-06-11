@@ -40,12 +40,17 @@ python3 .agent/skills/tracking-validator/scripts/run_pipeline.py \
 | `--input <path>` | NDJSON 或 JSON 文件路径 |
 | `--platform ios\|android\|both` | 验证的目标平台（单端或双端） |
 | `--title <标题>` | 验证标题（写入 bundle） |
-| `--skip-ch` | 跳过 ClickHouse 对账 |
+| `--skip-ch` | (已废弃) 跳过 ClickHouse 对账，使用时会打印警告 |
 | `--skip-compare` | 跳过跨平台对比（单端时自动跳过） |
 | `--wait-before-query <sec>` | CH 查询前等待秒数 |
 | `--retry-not-found <N>` | 未匹配事件重试轮数 |
 | `--doc <path>` | 埋点文档路径（用于合规性检查） |
+| `--include-tech` | 包含技术埋点（默认跳过）。当 `capture_spec.json` 含 tech SPM 时自动开启 |
 | `--skip <checks>` | 跳过的增强检查，逗号分隔 |
+
+> **默认行为**：技术埋点（`_report_type=tech`）默认不参与 CH 对账和增强检查。
+> 当 `capture_spec.json` 中 `include_tech=true` 或用户传入 `--include-tech` 时，技术埋点纳入验证。
+> `report_bundle.json` 中会记录 `include_tech` 字段供报告阶段使用。
 
 ---
 
@@ -96,20 +101,22 @@ python3 .agent/skills/tracking-validator/scripts/compare_tracking.py \
 
 ---
 
-## 阶段四：ClickHouse 数据对账
+## 阶段四：ClickHouse 数据对账（必选）
+
+> **CH 对账为必选项**，pipeline 启动时自动检查凭证，缺失时交互式补全或中止。
 
 ### 4.1 凭证配置
 
-**推荐：使用 `.env` 配置文件**
+Pipeline 启动时会自动检查 `config/.env`：
 
-```bash
-cp config/.env.example config/.env
-# 编辑 config/.env 填入实际值
-```
+1. **文件不存在** → 自动从 `config/.env.example` 创建，提示编辑后重新运行
+2. **CH_PASS 或 SSH_KEY 为空/占位符** → 交互式提示用户当场输入，输入后自动写回文件
+3. **非交互终端（CI/CD）缺失凭证** → 直接报错退出
 
 配置文件格式（`config/.env`）：
 
 ```bash
+TRACKING_DOMAIN=appzb.test.4dim.ai,appbak.test.4dim.ai
 CH_USER=ck_user_test
 CH_PASS=your-password-here
 CH_TABLE_BUSINESS=kiti.zb_app_event_report_new
@@ -117,17 +124,13 @@ CH_TABLE_TECH=kiti.zb_app_tech_event_report
 SSH_HOST=18.185.9.137
 SSH_USER=ec2-user
 SSH_REMOTE=172.29.14.23
+SSH_KEY=                          # 必填，SSH 私钥路径
 ```
 
 脚本自动加载 `config/.env`，无需每次手动 `export`。
 
-**备选：手动设置环境变量**
-
-```bash
-export CH_USER=ck_user_test CH_PASS='...' CH_TABLE_BUSINESS=kiti.zb_app_event_report_new
-```
-
 > **安全提示**：`config/.env` 已加入 `.gitignore`。
+> **注意**：`--skip-ch` 参数已废弃，使用时会打印警告。
 
 ### 4.2 运行验证
 
