@@ -4,6 +4,7 @@ Tests pure functions from convert, compare, CH normalize, and privacy regex.
 Run with: pytest tests/test_core.py -v
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -340,3 +341,70 @@ class TestEventKey:
         assert result["unique_missing"] == 1
         assert result["missing_events"][0]["description"] == "缺失事件"
         assert result["missing_events"][0]["trigger_hint"] == "点击头像"
+
+
+class TestEnvConfig:
+    """Tests for lib/env_config.py unified config loading."""
+
+    def _setup_project(self, tmp_path, monkeypatch):
+        (tmp_path / "config").mkdir()
+        monkeypatch.chdir(tmp_path)
+        for key in (
+            "TRACKING_DOMAIN", "CH_USER", "CH_PASS", "SSH_HOST", "SSH_KEY", "SSH_REMOTE",
+        ):
+            monkeypatch.delenv(key, raising=False)
+        from lib import env_config
+        env_config.reset_load_cache()
+        return env_config
+
+    def test_load_env_from_config(self, tmp_path, monkeypatch):
+        env_config = self._setup_project(tmp_path, monkeypatch)
+        config_env = tmp_path / "config" / ".env"
+        config_env.write_text("TRACKING_DOMAIN=test.example.com\nCH_USER=u1\n")
+
+        loaded = env_config.load_env(migrate_legacy=False)
+        assert loaded == config_env
+        assert os.environ.get("TRACKING_DOMAIN") == "test.example.com"
+        assert os.environ.get("CH_USER") == "u1"
+
+    def test_shell_env_not_overwritten(self, tmp_path, monkeypatch):
+        env_config = self._setup_project(tmp_path, monkeypatch)
+        monkeypatch.setenv("CH_USER", "from_shell")
+        (tmp_path / "config" / ".env").write_text("CH_USER=from_file\n")
+
+        env_config.load_env(migrate_legacy=False)
+        assert os.environ.get("CH_USER") == "from_shell"
+
+    def test_legacy_migration_when_config_missing(self, tmp_path, monkeypatch):
+        env_config = self._setup_project(tmp_path, monkeypatch)
+        (tmp_path / ".env").write_text("CH_PASS=secret\nSSH_HOST=1.2.3.4\n")
+        (tmp_path / "config" / ".env.example").write_text(
+            "TRACKING_DOMAIN=example.com\nCH_USER=test\nCH_PASS=placeholder\n"
+        )
+
+        env_config.load_env(migrate_legacy=True)
+        config_env = tmp_path / "config" / ".env"
+        assert config_env.exists()
+        values = env_config.parse_env_file(config_env)
+        assert values["CH_PASS"] == "secret"
+        assert values["SSH_HOST"] == "1.2.3.4"
+        assert values["TRACKING_DOMAIN"] == "example.com"
+
+    def test_both_env_files_warns_and_uses_config(self, tmp_path, monkeypatch, capsys):
+        env_config = self._setup_project(tmp_path, monkeypatch)
+        (tmp_path / ".env").write_text("CH_USER=legacy\n")
+        (tmp_path / "config" / ".env").write_text("CH_USER=canonical\n")
+
+        env_config.load_env(migrate_legacy=True)
+        captured = capsys.readouterr()
+        assert "WARNING" in captured.out
+        assert os.environ.get("CH_USER") == "canonical"
+
+    def test_ensure_env_config_detects_placeholder(self, tmp_path, monkeypatch):
+        env_config = self._setup_project(tmp_path, monkeypatch)
+        (tmp_path / "config" / ".env").write_text(
+            "CH_PASS=your-password-here\nSSH_KEY=\n"
+        )
+        config = env_config.parse_env_file(tmp_path / "config" / ".env")
+        assert config["CH_PASS"] in env_config.PLACEHOLDER_VALUES
+        assert not config.get("SSH_KEY")

@@ -16,7 +16,14 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 from typing import Any
+
+VALIDATOR_SCRIPTS = Path(__file__).resolve().parent.parent.parent / "tracking-validator" / "scripts"
+if VALIDATOR_SCRIPTS.exists() and str(VALIDATOR_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(VALIDATOR_SCRIPTS))
+
+from lib.env_config import load_env
 
 
 # Minimum Python version required
@@ -304,6 +311,8 @@ def main():
     p.add_argument("--mode", choices=["capture", "compare", "full"], default="full",
                    help="Check mode: capture (no CH required), compare (no CH), full (all checks)")
     args = p.parse_args()
+
+    load_env()
 
     results = run_checks()
 

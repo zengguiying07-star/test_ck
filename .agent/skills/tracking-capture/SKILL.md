@@ -227,7 +227,7 @@ python3 .agent/skills/tracking-capture/scripts/analyze_doc.py \
 
 启动前必须确认 `tracking_domain`，按以下优先级：
 
-1. **`config/.env` 或 `.env`**：检查是否已配置 `TRACKING_DOMAIN`。如已配置，启动命令中可省略 `--set tracking_domain=`，addon 会自动读取环境变量
+1. **`config/.env`**：检查是否已配置 `TRACKING_DOMAIN`。如已配置，启动命令中可省略 `--set tracking_domain=`，addon 会通过 `lib/env_config` 自动读取
 2. **用户明确指定**：用户提供了域名则直接使用
 3. **询问用户**：以上都没有时，**必须询问用户**，不要猜测域名
 

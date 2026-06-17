@@ -47,103 +47,13 @@ from datetime import datetime
 from pathlib import Path
 from urllib import request, parse
 
+SCRIPTS_DIR = Path(__file__).parent
+sys.path.insert(0, str(SCRIPTS_DIR))
 
-# ---------------------------------------------------------------------------
-# Auto-load config/.env
-# ---------------------------------------------------------------------------
+from lib.env_config import ensure_env_config, load_env
 
-def find_project_root() -> Path:
-    """Find project root by looking for .git or captures/ directory."""
-    # Prioritize current working directory
-    cwd = Path.cwd()
-    if (cwd / ".git").exists() or (cwd / "captures").exists() or (cwd / "config").exists():
-        return cwd
-    
-    # Fallback to script's project root
-    script_root = Path(__file__).resolve().parent.parent.parent.parent.parent
-    if (script_root / ".git").exists() or (script_root / "config").exists():
-        return script_root
-    
-    return cwd
-
-
-def load_env_file():
-    """Load environment variables from config/.env if it exists.
-    
-    Search order:
-    1. CWD/config/.env (current project)
-    2. Script's project root/config/.env (skill's home project)
-    
-    If no config found and CH_USER not set, creates example template.
-    """
-    search_paths = [
-        Path.cwd() / "config" / ".env",
-        Path(__file__).resolve().parent.parent.parent.parent.parent / "config" / ".env",
-    ]
-    
-    for env_path in search_paths:
-        if env_path.exists():
-            loaded = []
-            with open(env_path) as f:
-                for line in f:
-                    line = line.strip()
-                    if not line or line.startswith("#"):
-                        continue
-                    if "=" in line:
-                        key, _, value = line.partition("=")
-                        key = key.strip()
-                        value = value.strip()
-                        if key not in os.environ:
-                            os.environ[key] = value
-                            loaded.append(key)
-            if loaded:
-                print(f"[config] Loaded from {env_path}: {', '.join(loaded)}")
-            return True
-    
-    # No config found - check if we need it
-    if not os.environ.get("CH_USER"):
-        # Create example in current working directory
-        config_dir = Path.cwd() / "config"
-        example_path = config_dir / ".env.example"
-        env_path = config_dir / ".env"
-        
-        if not example_path.exists():
-            config_dir.mkdir(parents=True, exist_ok=True)
-            example_content = """\
-# 项目配置模板
-# 复制此文件为 .env 并填入实际值
-
-# 埋点抓包 — 目标域名（逗号分隔多域名）
-TRACKING_DOMAIN=appzb.test.4dim.ai,appbak.test.4dim.ai
-
-# ClickHouse 认证
-CH_USER=ck_user_test
-CH_PASS=your-password-here
-
-# ClickHouse 表名
-CH_TABLE_BUSINESS=kiti.zb_app_event_report_new
-CH_TABLE_TECH=kiti.zb_app_tech_event_report
-
-# SSH 隧道配置（用于连接内网 ClickHouse）
-SSH_HOST=18.185.9.137
-SSH_USER=ec2-user
-SSH_REMOTE=172.29.14.23
-SSH_KEY=
-"""
-            with open(example_path, "w") as f:
-                f.write(example_content)
-            print(f"[config] Created {example_path}")
-        
-        print(f"[config] ClickHouse not configured. Run:")
-        print(f"         cp config/.env.example config/.env")
-        print(f"         # Edit config/.env with your credentials")
-    
-    return False
-
-
-# Auto-load on import
-load_env_file()
-
+# Auto-load config/.env on import
+load_env()
 
 # ---------------------------------------------------------------------------
 # Constants

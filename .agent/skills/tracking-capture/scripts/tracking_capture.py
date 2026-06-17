@@ -42,10 +42,15 @@ Usage:
 import atexit
 import json
 import os
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
 from mitmproxy import http, ctx
+
+VALIDATOR_SCRIPTS = Path(__file__).resolve().parent.parent.parent / "tracking-validator" / "scripts"
+if VALIDATOR_SCRIPTS.exists() and str(VALIDATOR_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(VALIDATOR_SCRIPTS))
 
 TRACKING_URL_KEYWORDS = [
     "report", "track", "event", "log", "analytics",
@@ -334,31 +339,9 @@ class TrackingCapture:
 
     @staticmethod
     def _load_env_var(name: str) -> str:
-        """Read var from os.environ, falling back to config/.env and .env files."""
-        val = os.environ.get(name, "")
-        if val:
-            return val
-        for env_path in ("config/.env", ".env"):
-            p = Path(env_path)
-            if not p.exists():
-                script_dir = Path(__file__).resolve().parent
-                for _ in range(5):
-                    candidate = script_dir / env_path
-                    if candidate.exists():
-                        p = candidate
-                        break
-                    if script_dir.parent == script_dir:
-                        break
-                    script_dir = script_dir.parent
-            if p.exists():
-                for line in p.read_text(encoding="utf-8").splitlines():
-                    line = line.strip()
-                    if line.startswith("#") or "=" not in line:
-                        continue
-                    key, _, value = line.partition("=")
-                    if key.strip() == name:
-                        return value.strip()
-        return ""
+        """Read var from os.environ after loading config/.env."""
+        from lib.env_config import get_env
+        return get_env(name)
 
     def _get_session_dir(self) -> str:
         session_dir = self._session_dir or ""

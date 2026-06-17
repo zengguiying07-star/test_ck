@@ -121,13 +121,15 @@ CH_USER=ck_user_test
 CH_PASS=your-password-here
 CH_TABLE_BUSINESS=kiti.zb_app_event_report_new
 CH_TABLE_TECH=kiti.zb_app_tech_event_report
+CH_HTTP_PORT=8123
 SSH_HOST=18.185.9.137
 SSH_USER=ec2-user
-SSH_REMOTE=172.29.14.23
+SSH_REMOTE=172.29.14.23:8123
 SSH_KEY=                          # 必填，SSH 私钥路径
+SSH_PORT=22
 ```
 
-脚本自动加载 `config/.env`，无需每次手动 `export`。
+所有入口脚本通过 `lib/env_config.py` 统一加载 `config/.env`，无需每次手动 `export`。根目录 `.env` 已废弃，若仍存在会打印迁移警告。
 
 > **安全提示**：`config/.env` 已加入 `.gitignore`。
 > **注意**：`--skip-ch` 参数已废弃，使用时会打印警告。
