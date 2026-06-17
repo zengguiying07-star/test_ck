@@ -57,6 +57,10 @@ def parse_args():
                    help="check_event_sequence.py output JSON (optional)")
     p.add_argument("--reliability",
                    help="check_reliability.py output JSON (optional)")
+    p.add_argument("--coverage",
+                   help="check_coverage.py output JSON (optional)")
+    p.add_argument("--doc-coverage",
+                   help="doc_coverage_summary.json from run_pipeline (optional)")
     p.add_argument("--no-auto-detect", action="store_true",
                    help="Disable auto-detection of check result files in reports/")
     p.add_argument("--preview", action="store_true",
@@ -77,6 +81,8 @@ _BUNDLE_ARTIFACT_MAP = {
     "timeliness": "timeliness",
     "privacy": "privacy",
     "sequence": "sequence",
+    "coverage": "coverage",
+    "doc_coverage": "doc_coverage",
     "doc": "doc",
 }
 
@@ -120,6 +126,10 @@ def apply_bundle(args):
     if not hasattr(args, "include_tech"):
         args.include_tech = bundle.get("include_tech", False)
 
+    # Inline doc_coverage_summary from bundle (preferred over artifact file)
+    if bundle.get("doc_coverage_summary"):
+        args.doc_coverage_summary = bundle["doc_coverage_summary"]
+
     print(f"[bundle] Loaded from {bundle_path}", file=sys.stderr)
 
 
@@ -132,6 +142,7 @@ _CHECK_FILES = {
     "timeliness": "timeliness_report.json",
     "privacy": "privacy_report.json",
     "sequence": "sequence_report.json",
+    "coverage": "coverage_report.json",
 }
 
 
@@ -341,9 +352,78 @@ def _md_table(headers: list[str], rows: list[list[str]]) -> str:
     return "\n".join(lines)
 
 
-def render_overview(capture_counts: dict, compare_data: dict) -> str:
+def render_doc_coverage(doc_coverage: dict | None) -> str:
+    """Render document coverage section (kinds vs raw upload volume)."""
+    if not doc_coverage or not doc_coverage.get("spec_total"):
+        return ""
+
+    spec_total = doc_coverage["spec_total"]
+    unique_captured = doc_coverage.get("unique_captured", 0)
+    coverage_rate = doc_coverage.get("coverage_rate", 0)
+    raw_count = doc_coverage.get("raw_upload_count", 0)
+    dup_count = doc_coverage.get("duplicate_upload_count", 0)
+    unique_missing = doc_coverage.get("unique_missing", 0)
+
+    lines = ["## 文档覆盖率", ""]
+    lines.append(_md_table(
+        ["指标", "数值"],
+        [
+            ["文档预期事件", str(spec_total)],
+            ["已捕获（种类）", f"{unique_captured} / {spec_total}（{coverage_rate * 100:.1f}%）"],
+            ["原始上报次数", str(raw_count)],
+            ["重复上报", f"{dup_count}（同事件多次触发）"],
+            ["漏抓事件", str(unique_missing)],
+        ],
+    ))
+    lines.append("")
+
+    missing = doc_coverage.get("missing_events", [])
+    if missing:
+        lines.append("### 漏抓清单")
+        lines.append("")
+        rows = []
+        for ev in missing:
+            rows.append([
+                ev.get("spm", ""),
+                ev.get("action_name", ""),
+                ev.get("description", ""),
+                ev.get("trigger_hint", ""),
+            ])
+        lines.append(_md_table(["SPM", "action", "描述", "操作提示"], rows))
+        lines.append("")
+
+    captured = doc_coverage.get("captured_events", [])
+    if captured:
+        lines.append("### 已捕获事件（按文档）")
+        lines.append("")
+        rows = []
+        for ev in captured:
+            rows.append([
+                ev.get("spm", ""),
+                ev.get("action_name", ""),
+                ev.get("description", ""),
+                str(ev.get("count", 0)),
+            ])
+        lines.append(_md_table(["SPM", "action", "描述", "上报次数"], rows))
+        lines.append("")
+
+    return "\n".join(lines)
+
+
+def render_overview(capture_counts: dict, compare_data: dict,
+                    doc_coverage: dict | None = None) -> str:
     lines = ["## 概览", ""]
     lines.append(f"- 报告生成时间：{datetime.now().isoformat()}")
+
+    if doc_coverage and doc_coverage.get("spec_total"):
+        uc = doc_coverage.get("unique_captured", 0)
+        st = doc_coverage["spec_total"]
+        rate = doc_coverage.get("coverage_rate", 0)
+        raw = doc_coverage.get("raw_upload_count", 0)
+        lines.append(
+            f"- **文档覆盖**：{uc}/{st}（{rate * 100:.1f}%），原始上报 {raw} 次"
+        )
+
     lines.append(
         f"- Android 埋点：{capture_counts['android']} "
         f"（业务 {capture_counts['android_business']} / "
@@ -812,7 +892,8 @@ def render_doc_compliance(compare_data: dict, doc_path: str | None) -> str:
     return "\n".join(lines)
 
 
-def render_preview(capture_counts: dict, compare_data: dict, ch_data: dict | None) -> str:
+def render_preview(capture_counts: dict, compare_data: dict, ch_data: dict | None,
+                   doc_coverage: dict | None = None) -> str:
     """Generate a compact preview for user confirmation before full report."""
     events = compare_data.get("events", [])
     matched = sum(1 for e in events if e.get("android") and e.get("ios"))
@@ -831,6 +912,17 @@ def render_preview(capture_counts: dict, compare_data: dict, ch_data: dict | Non
         "",
         f"| 指标 | 数值 |",
         f"|------|------|",
+    ]
+
+    if doc_coverage and doc_coverage.get("spec_total"):
+        uc = doc_coverage.get("unique_captured", 0)
+        st = doc_coverage["spec_total"]
+        rate = doc_coverage.get("coverage_rate", 0)
+        raw = doc_coverage.get("raw_upload_count", 0)
+        lines.append(f"| 文档覆盖 | {uc}/{st}（{rate * 100:.1f}%）|")
+        lines.append(f"| 原始上报次数 | {raw} |")
+
+    lines.extend([
         f"| Android 事件总数 | {capture_counts['android']}（业务 {capture_counts['android_business']} / 技术 {capture_counts['android_tech']}）|",
         f"| iOS 事件总数 | {capture_counts['ios']}（业务 {capture_counts['ios_business']} / 技术 {capture_counts['ios_tech']}）|",
         f"| 匹配事件 | {matched} |",
@@ -839,7 +931,7 @@ def render_preview(capture_counts: dict, compare_data: dict, ch_data: dict | Non
         "",
         "## 关键发现",
         "",
-    ]
+    ])
 
     if diff_events:
         lines.append(f"### 跨平台差异（Top {min(5, len(diff_events))}）")
@@ -1129,10 +1221,18 @@ def main():
     privacy_data = load_json(args.privacy) if getattr(args, "privacy", None) else None
     sequence_data = load_json(args.sequence) if getattr(args, "sequence", None) else None
     reliability_data = load_json(args.reliability) if getattr(args, "reliability", None) else None
+    coverage_data = load_json(args.coverage) if getattr(args, "coverage", None) else None
+
+    # Doc coverage: inline bundle field > artifact file > coverage report fallback
+    doc_coverage = getattr(args, "doc_coverage_summary", None)
+    if not doc_coverage and getattr(args, "doc_coverage", None):
+        doc_coverage = load_json(args.doc_coverage)
+    if not doc_coverage and coverage_data:
+        doc_coverage = coverage_data.get("doc_coverage")
 
     # Preview mode: compact summary only
     if args.preview:
-        preview = render_preview(capture_counts, compare_data, ch_data)
+        preview = render_preview(capture_counts, compare_data, ch_data, doc_coverage)
         output_path = args.output or "tracking_report_preview.md"
         with open(output_path, "w") as f:
             f.write(preview)
@@ -1142,9 +1242,13 @@ def main():
     # Build full report
     sections = [f"# {args.title}", ""]
 
+    doc_section = render_doc_coverage(doc_coverage)
+    if doc_section:
+        sections.append(doc_section)
+
     # Cross-platform sections (only if compare data has events)
     if compare_data.get("events"):
-        sections.append(render_overview(capture_counts, compare_data))
+        sections.append(render_overview(capture_counts, compare_data, doc_coverage))
         sections.append(render_per_event(compare_data, ch_data))
         sections.append(render_platform_only(compare_data))
         sections.append(render_duplicates(compare_data))
@@ -1153,6 +1257,14 @@ def main():
         # Single-platform overview
         lines = ["## 概览", ""]
         lines.append(f"- 报告生成时间：{datetime.now().isoformat()}")
+        if doc_coverage and doc_coverage.get("spec_total"):
+            uc = doc_coverage.get("unique_captured", 0)
+            st = doc_coverage["spec_total"]
+            rate = doc_coverage.get("coverage_rate", 0)
+            raw = doc_coverage.get("raw_upload_count", 0)
+            lines.append(
+                f"- **文档覆盖**：{uc}/{st}（{rate * 100:.1f}%），原始上报 {raw} 次"
+            )
         if capture_counts["android"]:
             lines.append(f"- Android 埋点：{capture_counts['android']} "
                          f"（业务 {capture_counts['android_business']} / 技术 {capture_counts['android_tech']}）")

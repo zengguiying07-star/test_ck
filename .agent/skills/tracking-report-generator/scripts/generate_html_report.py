@@ -51,6 +51,7 @@ def load_bundle(bundle_path: str) -> dict:
         "sequence": None,
         "capture_spec": None,
         "capture_coverage": None,
+        "doc_coverage": None,
     }
 
     for key in data:
@@ -59,6 +60,9 @@ def load_bundle(bundle_path: str) -> dict:
         rel_path = artifacts.get(key)
         if rel_path:
             data[key] = load_json(base_dir / rel_path)
+
+    if not data["doc_coverage"] and bundle.get("doc_coverage_summary"):
+        data["doc_coverage"] = bundle["doc_coverage_summary"]
 
     return data
 
@@ -75,6 +79,7 @@ def build_summary_cards(data: dict) -> str:
     reliability = data.get("reliability") or {}
     timeliness = data.get("timeliness") or {}
     privacy = data.get("privacy") or {}
+    doc_cov = data.get("doc_coverage") or bundle.get("doc_coverage_summary") or {}
 
     # Compare stats
     summary = compare.get("summary", {})
@@ -104,22 +109,42 @@ def build_summary_cards(data: dict) -> str:
     priv_total = privacy.get("total_violations", 0)
     priv_critical = privacy.get("summary", {}).get("critical", 0)
 
-    # Coverage from bundle
-    coverage = bundle.get("capture_coverage") or data.get("capture_coverage") or {}
-    covered = coverage.get("covered", 0)
-    expected = coverage.get("expected", 0)
-    coverage_pct = (covered / expected * 100) if expected > 0 else 0
+    # Document coverage (spm+action kinds vs raw uploads)
+    spec_total = doc_cov.get("spec_total", 0)
+    unique_captured = doc_cov.get("unique_captured", 0)
+    raw_upload = doc_cov.get("raw_upload_count", 0)
+    dup_upload = doc_cov.get("duplicate_upload_count", 0)
+    coverage_rate = doc_cov.get("coverage_rate", 0)
+
+    if not spec_total:
+        coverage = bundle.get("capture_coverage") or data.get("capture_coverage") or {}
+        spec_total = coverage.get("total_expected", 0)
+        unique_captured = coverage.get("captured", 0)
+        coverage_rate = coverage.get("rate", 0)
+
+    coverage_pct = coverage_rate * 100 if coverage_rate <= 1 else coverage_rate
 
     cards = [
+        {
+            "label": "文档覆盖",
+            "value": f"{unique_captured}/{spec_total}" if spec_total else "N/A",
+            "sub": f"{coverage_pct:.0f}% 种类覆盖" if spec_total else "未加载 Spec",
+            "color": "blue" if coverage_pct >= 80 else "yellow",
+        },
+        {
+            "label": "原始上报",
+            "value": str(raw_upload) if raw_upload else "N/A",
+            "sub": f"重复 {dup_upload} 次" if dup_upload else "上报总次数",
+            "color": "blue",
+        },
         {"label": "事件类型", "value": str(total_events), "sub": f"双端 {matched} | Android独有 {android_only} | iOS独有 {ios_only}", "color": "blue"},
         {"label": "CH 入库率", "value": f"{ch_matched}/{ch_total}" if ch_total else "N/A", "sub": f"一致 {ch_ok} | 差异 {ch_diff} | 未找到 {ch_not_found}", "color": "purple"},
         {"label": "上报成功率", "value": f"{rel_success_rate*100:.1f}%" if rel_success_rate else "N/A", "sub": f"总请求 {rel_total}", "color": "green" if rel_success_rate >= 0.99 else "yellow"},
         {"label": "延迟 P95", "value": f"{tm_p95:.1f}s" if tm_p95 else "N/A", "sub": f"Mean {tm_mean:.1f}s | P99 {tm_p99:.1f}s" if tm_mean else "", "color": "green" if tm_p95 < 30 else "red"},
         {"label": "隐私问题", "value": str(priv_total), "sub": f"严重 {priv_critical}" if priv_critical else "无严重问题", "color": "red" if priv_critical > 0 else "green"},
-        {"label": "文档覆盖率", "value": f"{coverage_pct:.0f}%" if expected > 0 else "N/A", "sub": f"{covered}/{expected} 事件" if expected > 0 else "未加载 Spec", "color": "blue" if coverage_pct >= 80 else "yellow"},
     ]
 
-    html = '<div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 mb-8">\n'
+    html = '<div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 mb-8">\n'
     for card in cards:
         color = card["color"]
         color_classes = {
@@ -136,6 +161,34 @@ def build_summary_cards(data: dict) -> str:
     <div class="text-xs text-gray-600 mt-1">{escape(card["sub"])}</div>
   </div>\n'''
     html += '</div>\n'
+    return html
+
+
+def build_missing_events_table(data: dict) -> str:
+    """Build table of missing spec events from doc_coverage_summary."""
+    doc_cov = data.get("doc_coverage") or data["bundle"].get("doc_coverage_summary") or {}
+    missing = doc_cov.get("missing_events", [])
+    if not missing:
+        return ""
+
+    html = '<div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6">\n'
+    html += f'<h3 class="text-lg font-semibold mb-4">漏抓事件（{len(missing)} 种）</h3>\n'
+    html += '<table class="w-full text-sm">\n'
+    html += '<tr class="border-b bg-gray-50"><th class="py-2 px-2 text-left">SPM</th>'
+    html += '<th class="text-left">action</th><th class="text-left">描述</th>'
+    html += '<th class="text-left">操作提示</th></tr>\n'
+    for ev in missing[:20]:
+        html += (
+            f'<tr class="border-b">'
+            f'<td class="py-2 px-2 font-mono text-xs">{escape(ev.get("spm", ""))}</td>'
+            f'<td>{escape(str(ev.get("action_name", "")))}</td>'
+            f'<td>{escape(ev.get("description", ""))}</td>'
+            f'<td class="text-gray-600">{escape(ev.get("trigger_hint", ""))}</td>'
+            f'</tr>\n'
+        )
+    if len(missing) > 20:
+        html += f'<tr><td colspan="4" class="py-2 text-xs text-gray-500">... 还有 {len(missing) - 20} 条</td></tr>\n'
+    html += '</table>\n</div>\n'
     return html
 
 
@@ -358,6 +411,7 @@ def generate_html(data: dict, title: str = "埋点验证仪表盘") -> str:
     platform = bundle.get("platform", "both")
 
     summary_cards = build_summary_cards(data)
+    missing_section = build_missing_events_table(data)
     platform_chart_data = build_platform_chart(data)
     timeliness_chart_data = build_timeliness_chart(data)
     ch_section = build_ch_summary(data)
@@ -399,6 +453,8 @@ def generate_html(data: dict, title: str = "埋点验证仪表盘") -> str:
 
     <!-- Summary Cards -->
     {summary_cards}
+
+    {missing_section}
 
     <!-- Charts Row -->
     <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">

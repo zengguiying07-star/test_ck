@@ -100,12 +100,16 @@ class MarkdownDocParser(DocParser):
         all_events = []
         target_modules = []
 
+        doc_format = self._detect_format(content)
         for mod in raw_modules:
             target_modules.append(mod["title"])
             events = self._extract_action_names(
                 mod["raw_section"], mod["spm"], mod["title"]
             )
-            fields = self._extract_fields(mod["raw_section"])
+            if doc_format == "t233":
+                fields = self._extract_t233_fields(mod["raw_section"])
+            else:
+                fields = self._extract_fields(mod["raw_section"])
 
             for event in events:
                 event["fields"] = self._match_fields_to_event(
@@ -154,7 +158,113 @@ class MarkdownDocParser(DocParser):
                 fields[field_name] = field_type
         return fields
 
+    def _detect_format(self, content: str) -> str:
+        """Detect document format: 't233' (需求交付 MD) or 'kiti' (主文档 Excel 导出)."""
+        if re.search(r"action_name 定义（仅数字）", content):
+            return "t233"
+        if re.search(r"## \d+\.\s+.+\s+`(?:kiti[\w.-]*\.)", content):
+            return "t233"
+        return "kiti"
+
+    def _extract_t233_modules(self, content: str) -> list[dict]:
+        modules = []
+        sections = re.split(r"\n(?=## )", content)
+        for section in sections:
+            if not section.strip():
+                continue
+            first_line = section.split("\n", 1)[0]
+            m = re.match(r"## \d+\.\s+(.+?)\s+`([^`]+)`", first_line)
+            if not m:
+                continue
+            title, spm = m.group(1).strip(), m.group(2).strip()
+            modules.append({
+                "title": title,
+                "spm": [spm],
+                "raw_section": section,
+            })
+        return modules
+
+    def _extract_t233_action_names(
+        self, section: str, spm_list: list[str], module_name: str = ""
+    ) -> list[dict]:
+        events = []
+        primary_spm = spm_list[0] if spm_list else ""
+        in_action_table = False
+
+        for line in section.split("\n"):
+            if not line.startswith("|"):
+                if in_action_table and line.strip() and not line.startswith("###"):
+                    break
+                continue
+            if "action_name" in line and "含义" in line:
+                in_action_table = True
+                continue
+            if line.strip().startswith("|---"):
+                continue
+            if not in_action_table:
+                continue
+
+            cells = [c.strip() for c in line.split("|")]
+            cells = [c for c in cells if c != ""]
+            if len(cells) < 2 or not cells[0].isdigit():
+                continue
+
+            action_num, raw_desc = cells[0], cells[1]
+            description = self._clean_description(raw_desc)
+            category = self._infer_category(raw_desc, module_name)
+            events.append({
+                "spm": primary_spm,
+                "action_name": action_num,
+                "action_num": action_num,
+                "action_label": "",
+                "description": description,
+                "category": category,
+                "trigger_hint": self._generate_trigger_hint(description, category),
+            })
+        return events
+
+    def _extract_t233_fields(self, section: str) -> list[dict]:
+        fields = []
+        field_section = re.search(
+            r"### \d+\.\d+ 业务字段\n+(.*?)(?=\n## |\Z)", section, re.DOTALL
+        )
+        if not field_section:
+            return fields
+
+        for line in field_section.group(1).split("\n"):
+            if not line.startswith("|"):
+                continue
+            cells = [c.strip() for c in line.split("|")]
+            cells = [c for c in cells if c != ""]
+            if len(cells) < 2:
+                continue
+            name, desc = cells[0], cells[1]
+            if not self._is_field_name(name) or name in ("字段名", "action_name"):
+                continue
+            timing = cells[2] if len(cells) > 2 else ""
+            condition = self._extract_t233_field_condition(timing)
+            fields.append({
+                "name": name,
+                "description": desc[:200],
+                "condition": condition,
+                "values": self._extract_enum_values(desc),
+            })
+        return fields
+
+    def _extract_t233_field_condition(self, timing: str) -> str:
+        if not timing or "所有 action" in timing:
+            return ""
+        action_refs = re.findall(r"action[=为]([\d、,/\s]+)", timing)
+        if action_refs:
+            nums = re.findall(r"\d+", action_refs[0])
+            if nums:
+                return "action为" + "/".join(nums)
+        return timing
+
     def _extract_raw_modules(self, content: str) -> list[dict]:
+        if self._detect_format(content) == "t233":
+            return self._extract_t233_modules(content)
+
         modules = []
         sections = re.split(r"\n(?=## )", content)
 
@@ -192,6 +302,13 @@ class MarkdownDocParser(DocParser):
     def _extract_action_names(self, section: str, spm_list: list[str],
                                module_name: str = "") -> list[dict]:
         """Extract individual action_name events from a module section."""
+        if "action_name 定义（仅数字）" in section:
+            t233_events = self._extract_t233_action_names(
+                section, spm_list, module_name
+            )
+            if t233_events:
+                return t233_events
+
         events = []
         primary_spm = spm_list[0] if spm_list else ""
 

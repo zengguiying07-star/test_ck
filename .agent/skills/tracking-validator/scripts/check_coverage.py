@@ -6,6 +6,8 @@ Compares captured NDJSON data against a capture_spec.json to determine:
   2. Which captured events are NOT in the spec (unexpected/误报)
   3. Overall coverage rate
 
+Uses spm/action_name composite keys (aligned with capture_coverage.json).
+
 Usage:
   python3 check_coverage.py <capture.ndjson> --spec capture_spec.json [--output report.json]
 
@@ -19,119 +21,44 @@ Output: JSON coverage report
 import argparse
 import json
 import sys
-from collections import defaultdict
 from pathlib import Path
 
-
-def load_events(path: str) -> list[dict]:
-    with open(path) as f:
-        first_char = f.read(1)
-        f.seek(0)
-        if first_char == "[":
-            return json.load(f)
-        return [json.loads(line) for line in f if line.strip()]
+from lib.capture_io import count_captured_by_spec, load_events
 
 
 def load_spec(path: str) -> dict:
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return json.load(f)
 
 
-def extract_captured_events(entries: list[dict]) -> dict[str, int]:
-    """Extract event names from captured data with their occurrence counts."""
-    event_counts: dict[str, int] = defaultdict(int)
-
-    for entry in entries:
-        body_str = entry.get("request_body", "")
-        if not body_str:
-            continue
-        try:
-            body = json.loads(body_str)
-        except (json.JSONDecodeError, TypeError):
-            continue
-
-        items = body if isinstance(body, list) else [body]
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            name = (
-                item.get("action_name")
-                or item.get("actionName")
-                or item.get("event_name")
-            )
-            if name:
-                event_counts[str(name)] += 1
-
-    return dict(event_counts)
-
-
-def extract_spec_events(spec: dict) -> dict[str, dict]:
-    """Extract expected events from capture_spec.json.
-
-    Supports two formats:
-      - Flat: {events: [{spm, action_name, ...}]}
-      - Nested: {spms: [{spm, events: [{action_name, ...}]}]}
-
-    Returns {action_name: {spm, action_num, ...}} for each event in the spec.
-    """
-    events_map: dict[str, dict] = {}
-
-    # Format 1: flat events array (primary format from analyze_doc.py)
-    if "events" in spec and isinstance(spec["events"], list):
-        for event in spec["events"]:
-            action_name = event.get("action_name", "")
-            if action_name:
-                events_map[action_name] = {
-                    "spm": event.get("spm", ""),
-                    "action_num": event.get("action_num"),
-                    "fields": event.get("fields", {}),
-                }
-
-    # Format 2: nested spms structure
-    elif "spms" in spec:
-        for spm_entry in spec["spms"]:
-            spm = spm_entry.get("spm", "")
-            for event in spm_entry.get("events", []):
-                action_name = event.get("action_name", "")
-                if action_name:
-                    events_map[action_name] = {
-                        "spm": spm,
-                        "action_num": event.get("action_num"),
-                        "fields": event.get("fields", {}),
-                    }
-
-    return events_map
-
-
-def analyze(
-    captured_counts: dict[str, int],
-    spec_events: dict[str, dict],
-    coverage_threshold: float = 0.8,
-) -> dict:
-    captured_set = set(captured_counts.keys())
-    spec_set = set(spec_events.keys())
-
-    captured_from_spec = spec_set & captured_set
-    missing = spec_set - captured_set
-    unexpected = captured_set - spec_set
-
-    coverage_rate = len(captured_from_spec) / len(spec_set) if spec_set else 1.0
+def analyze(coverage: dict, coverage_threshold: float = 0.8) -> dict:
+    """Build coverage report from count_captured_by_spec output."""
+    spec_total = coverage["spec_total"]
+    unique_captured = coverage["unique_captured"]
+    unique_missing = coverage["unique_missing"]
+    unexpected = coverage.get("unexpected_events", [])
+    coverage_rate = coverage["coverage_rate"]
 
     missing_events = []
-    for name in sorted(missing):
-        info = spec_events[name]
+    for ev in coverage.get("missing_events", []):
         missing_events.append({
-            "action_name": name,
-            "spm": info.get("spm", ""),
-            "action_num": info.get("action_num"),
+            "key": ev.get("key", ""),
+            "spm": ev.get("spm", ""),
+            "action_name": ev.get("action_name", ""),
+            "description": ev.get("description", ""),
+            "trigger_hint": ev.get("trigger_hint", ""),
             "severity": "HIGH",
         })
 
     unexpected_events = []
-    for name in sorted(unexpected):
+    for ev in unexpected:
+        key = ev.get("key", "")
+        spm, _, action = key.partition("/")
         unexpected_events.append({
-            "action_name": name,
-            "count": captured_counts[name],
+            "key": key,
+            "spm": spm,
+            "action_name": action,
+            "count": ev.get("count", 0),
             "severity": "LOW",
         })
 
@@ -142,22 +69,26 @@ def analyze(
     else:
         verdict = "fail"
 
+    captured_event_counts = {
+        ev["key"]: ev.get("count", 0)
+        for ev in coverage.get("captured_events", [])
+    }
+
     return {
         "summary": {
-            "total_spec_events": len(spec_set),
-            "captured": len(captured_from_spec),
-            "missing": len(missing),
-            "unexpected": len(unexpected),
-            "coverage_rate": round(coverage_rate, 4),
+            "total_spec_events": spec_total,
+            "captured": unique_captured,
+            "missing": unique_missing,
+            "unexpected": len(unexpected_events),
+            "coverage_rate": coverage_rate,
             "threshold": coverage_threshold,
             "verdict": verdict,
+            "raw_upload_count": coverage.get("raw_upload_count", 0),
+            "duplicate_upload_count": coverage.get("duplicate_upload_count", 0),
         },
         "missing_events": missing_events,
         "unexpected_events": unexpected_events,
-        "captured_event_counts": {
-            name: captured_counts[name]
-            for name in sorted(captured_from_spec)
-        },
+        "captured_event_counts": captured_event_counts,
     }
 
 
@@ -181,13 +112,15 @@ def main():
         print(f"ERROR: Spec file not found: {args.spec}", file=sys.stderr)
         sys.exit(1)
 
-    entries = load_events(args.input)
+    entries, skipped = load_events(args.input)
+    if skipped:
+        print(f"WARNING: skipped {skipped} unparseable lines", file=sys.stderr)
     spec = load_spec(args.spec)
 
-    captured_counts = extract_captured_events(entries)
-    spec_events = extract_spec_events(spec)
-
-    if not spec_events:
+    spec_index_size = len(spec.get("events", [])) or sum(
+        len(s.get("events", [])) for s in spec.get("spms", [])
+    )
+    if not spec_index_size:
         print("WARNING: No events found in spec, skipping coverage check",
               file=sys.stderr)
         report = {
@@ -196,12 +129,13 @@ def main():
             "unexpected_events": [],
         }
     else:
-        report = analyze(captured_counts, spec_events, args.threshold)
+        coverage = count_captured_by_spec(entries, spec)
+        report = analyze(coverage, args.threshold)
 
     output = json.dumps(report, ensure_ascii=False, indent=2)
     if args.output:
         Path(args.output).parent.mkdir(parents=True, exist_ok=True)
-        with open(args.output, "w") as f:
+        with open(args.output, "w", encoding="utf-8") as f:
             f.write(output)
         print(f"Coverage report written to {args.output}", file=sys.stderr)
         summary = report["summary"]

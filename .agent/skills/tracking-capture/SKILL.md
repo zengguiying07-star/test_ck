@@ -16,7 +16,17 @@ description: >
 ## 核心流程
 
 ```
-环境检查 → 文档分析(可选) → 启动代理 → 引导用户操作 → 停止抓包 → 覆盖率报告 → 输出 NDJSON
+环境检查 → 文档分析 → 生成 capture_spec → 启动代理(按文档过滤) → 操作 → 覆盖率报告 → NDJSON
+```
+
+**文档驱动模式（推荐）**：`capture_spec.json` 由埋点文档 + 选定模块动态生成，**不是固定路径**。每次换模块/换文档都重新走 `analyze_doc.py`，`tracking_spec` 指向当次 session 的 spec 即可。
+
+```
+埋点文档.md  --analyze_doc-->  captures/<session>/capture_spec.json
+                                      |
+                                      v
+                              mitmdump --set tracking_spec=...
+                              (自动按 spec SPM 过滤，只落盘文档内事件)
 ```
 
 产物为 `captures/<session>/raw/tracking_output.ndjson`，供 `tracking-validator` skill 消费。
@@ -77,16 +87,60 @@ python3 .agent/skills/tracking-capture/scripts/preflight_check.py --mode capture
 
 ---
 
-## 阶段 0.5：文档分析（Spec-Driven 模式）
+## 阶段 0.5：文档分析（Spec-Driven 模式 — 有文档时必走）
 
-**当用户提供了埋点文档时执行此阶段**，否则跳过直接进入阶段一。
+**当用户提供了埋点文档时必须执行此阶段**；无文档时仅适合探索性全量抓包。
 
-### 何时触发
+### Session 命名
+
+建议：`YYYY-MM-DD_<需求编号>_<模块简写>`（如 `2026-06-17_T233_user_profile`）。换模块时 **新建 session**，不要复用旧 spec 路径。
+
+### 通用四步（每次换模块重复）
+
+**Step 1 — 列出模块**
+
+```bash
+python3 .agent/skills/tracking-capture/scripts/analyze_doc.py \
+  --doc <埋点文档路径> --list-modules
+```
+
+**Step 2 — 生成当次 capture_spec.json**
+
+```bash
+python3 .agent/skills/tracking-capture/scripts/analyze_doc.py \
+  --doc <埋点文档路径> \
+  --module "<模块A>" --module "<模块B>" \
+  --output captures/<session>/capture_spec.json \
+  --guide
+```
+
+**Step 3 — 启动抓包（只需指向当次 spec，无需手写 filter）**
+
+```bash
+mitmdump -p 8080 \
+  --set listen_host=0.0.0.0 \
+  -s .agent/skills/tracking-capture/scripts/tracking_capture.py \
+  --set tracking_output=tracking_output.ndjson \
+  --set tracking_session=<session> \
+  --set tracking_spec=captures/<session>/capture_spec.json
+```
+
+加载 `tracking_spec` 后 **自动开启** `tracking_spec_filter`：只写入 spec 内 SPM 事件；批量请求内会 **事件级裁剪**，去掉同批中的首页/活跃等噪音。
+
+**Step 4 — 验证**（validator 会再次按同 session 的 `capture_spec.json` 过滤，与抓包口径一致）
+
+```bash
+python3 .agent/skills/tracking-validator/scripts/run_pipeline.py \
+  --input captures/<session>/raw/tracking_output.ndjson \
+  --platform android
+```
+
+### 何时触发（阶段 0.5）
 
 - 用户提供了埋点文档路径（MD / Excel / JSON）
 - 用户指定了要验证的模块名
 
-### 执行文档分析
+### 执行文档分析（详细）
 
 **Step 1：列出可用模块**（如用户未明确指定模块）
 
@@ -196,7 +250,7 @@ mitmdump -p 8080 \
   --set tracking_output=tracking_output.ndjson
 ```
 
-**有 spec 模式（推荐，含实时覆盖率）**：
+**有 spec 模式（推荐 — 文档驱动，过滤自动开启）**：
 
 ```bash
 mitmdump -p 8080 \
@@ -204,7 +258,21 @@ mitmdump -p 8080 \
   -s .agent/skills/tracking-capture/scripts/tracking_capture.py \
   --set tracking_domain=<目标域名或省略以使用env> \
   --set tracking_output=tracking_output.ndjson \
+  --set tracking_session=<session> \
   --set tracking_spec=captures/<session>/capture_spec.json
+```
+
+**全量抓包 + 仅看覆盖率（不过滤落盘）**：
+
+```bash
+  --set tracking_spec=captures/<session>/capture_spec.json \
+  --set tracking_spec_filter=false
+```
+
+**严格模式（仅保留 spec 中精确的 spm+action，默认按 SPM 级保留）**：
+
+```bash
+  --set tracking_spec_filter_strict=true
 ```
 
 **参数说明**：
@@ -216,17 +284,17 @@ mitmdump -p 8080 \
 | `tracking_output` | 输出 NDJSON 文件名（自动存入 `captures/<session>/raw/`） |
 | `tracking_platform` | （可选）只抓单平台：`android` 或 `ios` |
 | `tracking_report_type` | （可选）只抓某类：`business`（reportV2）或 `tech`（reportTech） |
-| `tracking_include_tech` | （可选）设为 `true` 时抓取技术埋点（reportTech），默认 `false` 仅抓业务埋点。加载含 tech SPM 的 spec 时自动开启 |
+| `tracking_include_tech` | （可选）抓取技术埋点。加载含 tech SPM 的 spec 时自动开启 |
 | `tracking_session` | （可选）指定 session 名，默认自动生成 `YYYY-MM-DD_HHMM` |
-| `tracking_spec` | （可选）capture_spec.json 路径，启用实时覆盖率追踪 |
-| `tracking_spec_filter` | （可选）设为 `true` 时，仅写入 spec 中定义的 SPM 事件，过滤无关噪音 |
+| `tracking_spec` | capture_spec.json 路径；**决定抓哪些 SPM**（每次从文档生成，非固定） |
+| `tracking_spec_filter` | 默认随 `tracking_spec` **自动 true**；`false` = 全量落盘 + 覆盖率 |
+| `tracking_spec_filter_strict` | `true` = 精确匹配 spm+action；默认 false = SPM 级 |
 
 **自动目录组织**：当 `tracking_output` 为简单文件名时，addon 自动创建 `captures/<session>/raw/` 并将文件输出到该位置。
 
-> **默认行为变更**：技术埋点（`reportTech`）默认不抓取。仅在以下条件之一满足时抓取：
-> - `capture_spec.json` 中包含 tech SPM（如 `kiti.app.tech.*`），自动开启
-> - 用户显式 `--set tracking_include_tech=true`
-> - 用户显式 `--set tracking_report_type=tech`
+> **默认行为**：
+> - 加载 `tracking_spec` → 自动 `tracking_spec_filter=true`（文档范围内抓包 + 批量内事件级裁剪）
+> - 技术埋点默认不抓取；spec 含 tech SPM 或 `--set tracking_include_tech=true` 时开启
 
 addon 自动识别：
 - **平台**：header `platform` 字段（`1`=Android, `2`=iOS）→ `_platform` 字段
@@ -329,8 +397,8 @@ Ctrl+C 后，addon 自动输出覆盖率摘要：
 ### 用户想更换验证目标
 
 1. 停止 mitmdump
-2. 当前文件备份
-3. 重新执行阶段 0.5 选择新模块，生成新 spec，用新 session 名重启
+2. 备份当前 session（可选）
+3. **新 session**：重新 `analyze_doc.py` 选模块 → 生成新 `capture_spec.json` → 用新 `tracking_session` 启动
 
 ---
 
@@ -353,4 +421,4 @@ python3 .agent/skills/tracking-validator/scripts/run_pipeline.py \
   --platform ios|android|both
 ```
 
-`run_pipeline.py` 会自动检测 session 目录中的 `capture_spec.json` 并传递给对比脚本用于文档合规检查。
+`run_pipeline.py` 会自动检测 session 目录中的 `capture_spec.json`，**默认按 spec SPM 二次过滤** NDJSON（产出 `raw/tracking_output_spec_scoped.ndjson`），与抓包侧口径一致。跳过过滤：`--no-spec-filter`。

@@ -37,10 +37,13 @@ def pick_event_name(item: dict, url: str) -> str:
     prefix = _report_type_prefix(url)
 
     spm = item.get("spm", "")
+    action = item.get("action_name") or item.get("actionName") or ""
     if spm:
-        return prefix + str(spm).strip()
+        spm = str(spm).strip()
+        if action is not None and str(action).strip():
+            return prefix + f"{spm}/{str(action).strip()}"
+        return prefix + spm
 
-    action = item.get("action_name", "")
     if action is not None and str(action).strip():
         return prefix + str(action).strip()
 
@@ -73,6 +76,7 @@ def main():
 
     result = {}
     event_groups = defaultdict(list)
+    total_raw_events = 0
 
     for entry in raw:
         url = entry.get("url", "")
@@ -88,6 +92,7 @@ def main():
         for item in items:
             if not isinstance(item, dict):
                 continue
+            total_raw_events += 1
             name = pick_event_name(item, url)
             event_groups[name].append({"params": item, "url": url})
 
@@ -119,7 +124,9 @@ def main():
     result["_meta"] = {
         "duplicate_trace_ids": duplicate_trace_ids,
         "total_events": sum(len(entries) for entries in event_groups.values()),
+        "total_raw_events": total_raw_events,
         "unique_events": len(event_groups),
+        "unique_event_keys": len(event_groups),
     }
 
     json.dump(result, sys.stdout, ensure_ascii=False, indent=2)

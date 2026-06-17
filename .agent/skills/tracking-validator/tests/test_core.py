@@ -18,6 +18,11 @@ class TestConvertForCompare:
     def test_pick_event_name_spm_priority(self):
         from convert_for_compare import pick_event_name
         item = {"spm": "kiti.live.room.enter", "action_name": "42"}
+        assert pick_event_name(item, "http://x/reportV2") == "[business] kiti.live.room.enter/42"
+
+    def test_pick_event_name_spm_only(self):
+        from convert_for_compare import pick_event_name
+        item = {"spm": "kiti.live.room.enter"}
         assert pick_event_name(item, "http://x/reportV2") == "[business] kiti.live.room.enter"
 
     def test_pick_event_name_action_fallback(self):
@@ -168,3 +173,170 @@ class TestReliabilityTraceExtraction:
         from check_reliability import extract_trace_ids
         assert extract_trace_ids({}) == []
         assert extract_trace_ids({"request_body": ""}) == []
+
+
+class TestSpecScopedFilter:
+    """Tests for lib.capture_io doc-scoped filtering (mirrors tracking_capture)."""
+
+    SPEC = {
+        "events": [
+            {"spm": "kiti.app.user_profile.page", "action_name": "1"},
+            {"spm": "kiti.app.user_profile.page", "action_name": "2"},
+        ]
+    }
+
+    def test_spm_level_keeps_same_spm_any_action(self):
+        from lib.capture_io import filter_event_items, spec_spms_from_capture_spec
+
+        items = [
+            {"spm": "kiti.app.user_profile.page", "action_name": "99"},
+            {"spm": "kiti.home.homepage.me", "action_name": "1"},
+        ]
+        spms = spec_spms_from_capture_spec(self.SPEC)
+        kept = filter_event_items(items, spec_spms=spms, strict=False)
+        assert len(kept) == 1
+        assert kept[0]["action_name"] == "99"
+
+    def test_strict_keeps_only_listed_actions(self):
+        from lib.capture_io import (
+            filter_event_items,
+            spec_event_keys_from_capture_spec,
+            spec_spms_from_capture_spec,
+        )
+
+        items = [
+            {"spm": "kiti.app.user_profile.page", "action_name": "1"},
+            {"spm": "kiti.app.user_profile.page", "action_name": "99"},
+        ]
+        kept = filter_event_items(
+            items,
+            spec_spms=spec_spms_from_capture_spec(self.SPEC),
+            spec_event_keys=spec_event_keys_from_capture_spec(self.SPEC),
+            strict=True,
+        )
+        assert len(kept) == 1
+        assert kept[0]["action_name"] == "1"
+
+    def test_filter_body_drops_mixed_batch_noise(self):
+        from lib.capture_io import filter_body_text_by_spec, spec_spms_from_capture_spec
+
+        body = json.dumps([
+            {"spm": "kiti.app.user_profile.page", "action_name": "1"},
+            {"spm": "kiti.home.homepage.me", "action_name": "1"},
+        ])
+        out = filter_body_text_by_spec(
+            body,
+            spec_spms=spec_spms_from_capture_spec(self.SPEC),
+            strict=False,
+        )
+        assert out is not None
+        parsed = json.loads(out)
+        assert isinstance(parsed, dict)
+        assert parsed["spm"] == "kiti.app.user_profile.page"
+
+    def test_filter_capture_entries_stats(self):
+        from lib.capture_io import filter_capture_entries_by_spec
+
+        entries = [
+            {
+                "request_body": json.dumps([
+                    {"spm": "kiti.app.user_profile.page", "action_name": "1"},
+                    {"spm": "kiti.home.homepage.me", "action_name": "1"},
+                ])
+            },
+            {
+                "request_body": json.dumps([
+                    {"spm": "kiti.home.homepage.me", "action_name": "1"},
+                ])
+            },
+        ]
+        out, stats = filter_capture_entries_by_spec(entries, self.SPEC)
+        assert stats["input_requests"] == 2
+        assert stats["output_requests"] == 1
+        assert stats["dropped_requests"] == 1
+        assert stats["events_before"] == 3
+        assert stats["events_after"] == 1
+        assert len(out) == 1
+
+
+class TestEventKey:
+    """Tests for lib.capture_io event_key and doc coverage counting."""
+
+    def test_event_key_composite(self):
+        from lib.capture_io import event_key
+
+        assert event_key({"spm": "kiti.app.page", "action_name": "1"}) == "kiti.app.page/1"
+        assert event_key({"spm": "a", "actionName": "2"}) == "a/2"
+        assert event_key({"spm": "a"}) is None
+        assert event_key({"action_name": "1"}) is None
+
+    def test_spec_events_index(self):
+        from lib.capture_io import spec_events_index
+        spec = {
+            "events": [
+                {"spm": "a.b", "action_name": "1", "description": "曝光"},
+                {"spm": "a.b", "action_name": "2", "description": "点击"},
+            ]
+        }
+        idx = spec_events_index(spec)
+        assert set(idx.keys()) == {"a.b/1", "a.b/2"}
+        assert idx["a.b/1"]["description"] == "曝光"
+
+    def test_count_captured_by_spec_kinds_and_duplicates(self):
+        from lib.capture_io import count_captured_by_spec
+
+        spec = {
+            "events": [
+                {"spm": "kiti.app.page", "action_name": "1", "description": "show"},
+                {"spm": "kiti.app.page", "action_name": "2", "description": "click"},
+            ]
+        }
+        entries = [{
+            "request_body": json.dumps([
+                {"spm": "kiti.app.page", "action_name": "1"},
+                {"spm": "kiti.app.page", "action_name": "1"},
+                {"spm": "kiti.app.page", "action_name": "2"},
+            ])
+        }]
+        result = count_captured_by_spec(entries, spec)
+        assert result["spec_total"] == 2
+        assert result["unique_captured"] == 2
+        assert result["raw_upload_count"] == 3
+        assert result["duplicate_upload_count"] == 1
+        assert result["unique_missing"] == 0
+
+    def test_count_captured_distinguishes_same_action_different_spm(self):
+        from lib.capture_io import count_captured_by_spec
+
+        spec = {
+            "events": [
+                {"spm": "a.page", "action_name": "1"},
+                {"spm": "b.page", "action_name": "1"},
+            ]
+        }
+        entries = [{
+            "request_body": json.dumps([
+                {"spm": "a.page", "action_name": "1"},
+                {"spm": "b.page", "action_name": "1"},
+            ])
+        }]
+        result = count_captured_by_spec(entries, spec)
+        assert result["unique_captured"] == 2
+
+    def test_missing_events_include_description(self):
+        from lib.capture_io import count_captured_by_spec
+
+        spec = {
+            "events": [
+                {
+                    "spm": "kiti.app.page",
+                    "action_name": "9",
+                    "description": "缺失事件",
+                    "trigger_hint": "点击头像",
+                },
+            ]
+        }
+        result = count_captured_by_spec([], spec)
+        assert result["unique_missing"] == 1
+        assert result["missing_events"][0]["description"] == "缺失事件"
+        assert result["missing_events"][0]["trigger_hint"] == "点击头像"

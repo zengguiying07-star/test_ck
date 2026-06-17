@@ -33,6 +33,13 @@ from datetime import datetime
 from pathlib import Path
 
 SCRIPTS_DIR = Path(__file__).parent
+sys.path.insert(0, str(SCRIPTS_DIR))
+
+from lib.capture_io import (
+    count_captured_by_spec,
+    filter_capture_entries_by_spec,
+    load_events as load_capture_entries,
+)
 
 DEFAULT_ENV_TEMPLATE = """\
 # 项目配置模板
@@ -319,6 +326,10 @@ def main():
                         help="Tracking doc JSON for compliance check (auto-detected from capture_spec.json)")
     parser.add_argument("--include-tech", action="store_true",
                         help="Include tech events in validation (default: skip)")
+    parser.add_argument("--no-spec-filter", action="store_true",
+                        help="Do not filter NDJSON by capture_spec.json SPMs")
+    parser.add_argument("--spec-filter-strict", action="store_true",
+                        help="Spec filter: exact spm+action match (default: SPM-level)")
     args = parser.parse_args()
 
     if args.skip_ch:
@@ -400,6 +411,62 @@ def main():
     raw_dir.mkdir(parents=True, exist_ok=True)
     events_dir.mkdir(parents=True, exist_ok=True)
     reports_dir.mkdir(parents=True, exist_ok=True)
+
+    # Spec-scoped filter (align with tracking_capture doc-scoped capture)
+    spec_filter_mode = None
+    spec_filter_stats = None
+    spec_data = None
+    spec_path = output_dir / "capture_spec.json"
+    if spec_path.exists() and not args.no_spec_filter:
+        try:
+            with open(spec_path, encoding="utf-8") as f:
+                spec_data = json.load(f)
+            entries, parse_skipped = load_capture_entries(str(input_path))
+            if parse_skipped:
+                print(f"[spec-filter] WARNING: skipped {parse_skipped} unparseable lines")
+            filtered, spec_filter_stats = filter_capture_entries_by_spec(
+                entries,
+                spec_data,
+                strict=args.spec_filter_strict,
+            )
+            filtered_path = raw_dir / "tracking_output_spec_scoped.ndjson"
+            with open(filtered_path, "w", encoding="utf-8") as f:
+                for entry in filtered:
+                    f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            spec_filter_mode = (
+                "doc_scoped_strict" if args.spec_filter_strict else "doc_scoped"
+            )
+            print(
+                f"\n[spec-filter] {spec_filter_mode}: "
+                f"{spec_filter_stats['input_requests']} requests → "
+                f"{spec_filter_stats['output_requests']} "
+                f"(dropped {spec_filter_stats['dropped_requests']}, "
+                f"events {spec_filter_stats['events_before']} → "
+                f"{spec_filter_stats['events_after']})"
+            )
+            input_path = filtered_path
+        except (json.JSONDecodeError, OSError) as e:
+            print(f"[spec-filter] WARNING: failed to apply capture_spec filter: {e}")
+
+    # Document coverage summary (spm+action vs capture_spec)
+    doc_coverage_summary = None
+    doc_coverage_path = reports_dir / "doc_coverage_summary.json"
+    if spec_path.exists():
+        try:
+            if spec_data is None:
+                with open(spec_path, encoding="utf-8") as f:
+                    spec_data = json.load(f)
+            coverage_entries, _ = load_capture_entries(str(input_path))
+            doc_coverage_summary = count_captured_by_spec(coverage_entries, spec_data)
+            with open(doc_coverage_path, "w", encoding="utf-8") as f:
+                json.dump(doc_coverage_summary, f, ensure_ascii=False, indent=2)
+            print(
+                f"\n[doc-coverage] {doc_coverage_summary['unique_captured']}/"
+                f"{doc_coverage_summary['spec_total']} kinds, "
+                f"{doc_coverage_summary['raw_upload_count']} raw uploads"
+            )
+        except (json.JSONDecodeError, OSError) as e:
+            print(f"[doc-coverage] WARNING: failed to compute coverage: {e}")
 
     # Stage 1: Split by platform
     android_file = raw_dir / "tracking_android.json"
@@ -578,9 +645,11 @@ def main():
             "doc": _rel(doc_path) if doc_path else None,
             "capture_spec": _rel(output_dir / "capture_spec.json"),
             "capture_coverage": _rel(coverage_path),
+            "doc_coverage": _rel(doc_coverage_path),
         },
         "checks_summary": checks_summary,
         "capture_coverage": coverage_info,
+        "doc_coverage_summary": doc_coverage_summary,
         "include_tech": args.include_tech,
         "pipeline_info": {
             "skip_ch": args.skip_ch,
@@ -589,6 +658,8 @@ def main():
             "include_tech": args.include_tech,
             "ch_wait": args.ch_wait,
             "exclude_events": args.exclude_events,
+            "filter_mode": spec_filter_mode,
+            "spec_filter_stats": spec_filter_stats,
         },
     }
 

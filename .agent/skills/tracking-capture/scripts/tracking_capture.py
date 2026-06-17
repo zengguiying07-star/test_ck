@@ -22,8 +22,14 @@ Usage:
     --set tracking_domain=appzb.test.4dim.ai,appbak.test.4dim.ai \\
     --set tracking_output=tracking_output.ndjson
 
-  # With spec-driven coverage:
-  --set tracking_spec=captures/session/capture_spec.json
+  # With spec-driven coverage (doc-scoped capture — filter auto-enabled):
+  --set tracking_spec=captures/<session>/capture_spec.json
+
+  # Explicitly disable doc-scoped filter (capture all domain traffic + coverage):
+  --set tracking_spec_filter=false
+
+  # Strict: only exact spm+action from spec (default: SPM-level):
+  --set tracking_spec_filter_strict=true
 
   # Optional filters:
   --set tracking_platform=android        # Only Android events
@@ -266,7 +272,13 @@ class TrackingCapture:
         )
         loader.add_option(
             "tracking_spec_filter", bool, False,
-            "When True and spec is loaded, only write events matching spec SPMs to NDJSON.",
+            "When True and spec is loaded, only write events matching spec SPMs. "
+            "Auto-enabled when tracking_spec is set; set false to capture all domain traffic.",
+        )
+        loader.add_option(
+            "tracking_spec_filter_strict", bool, False,
+            "When True with spec filter, match exact spm+action_name from spec "
+            "(default: SPM-level — any action under a spec SPM is kept).",
         )
         loader.add_option(
             "tracking_include_tech", bool, False,
@@ -297,10 +309,20 @@ class TrackingCapture:
                         atexit.register(self._atexit_handler)
                         self._atexit_registered = True
 
+                    with open(spec_path, encoding="utf-8") as f:
+                        spec_data = json.load(f)
+
+                    # Auto-enable spec filter unless user explicitly set tracking_spec_filter
+                    if ("tracking_spec_filter" not in updated
+                            and not ctx.options.tracking_spec_filter):
+                        ctx.options.tracking_spec_filter = True
+                        ctx.log.info(
+                            "[tracking-capture] Spec loaded — auto-enabling "
+                            "tracking_spec_filter (doc-scoped capture only)"
+                        )
+
                     # Auto-enable tech capture if spec contains tech SPMs
                     if not ctx.options.tracking_include_tech:
-                        with open(spec_path, encoding="utf-8") as f:
-                            spec_data = json.load(f)
                         if spec_data.get("include_tech"):
                             ctx.options.tracking_include_tech = True
                             ctx.log.info(
@@ -439,26 +461,53 @@ class TrackingCapture:
 
         return False
 
-    def _extract_all_events(self, body_text: str) -> list[tuple[str, str]]:
-        """Extract all (spm, action_name) pairs from request body."""
+    def _parse_body_items(self, body_text: str) -> list[dict]:
+        """Parse request body into a list of event dicts."""
         if not body_text:
             return []
         try:
             data = json.loads(body_text)
         except (json.JSONDecodeError, TypeError):
             return []
+        if isinstance(data, list):
+            return [item for item in data if isinstance(item, dict)]
+        if isinstance(data, dict):
+            return [data]
+        return []
 
-        items = data if isinstance(data, list) else [data]
+    def _extract_all_events(self, body_text: str) -> list[tuple[str, str]]:
+        """Extract all (spm, action_name) pairs from request body."""
         results = []
-        for item in items:
-            if not isinstance(item, dict):
-                continue
+        for item in self._parse_body_items(body_text):
             spm = item.get("spm", "")
             action = str(item.get("action_name", item.get("actionName", "")))
             if spm and action:
                 results.append((spm, action))
-
         return results
+
+    def _event_matches_spec(self, item: dict) -> bool:
+        """Return True if event should be kept under current spec filter settings."""
+        if not self._coverage:
+            return True
+        spm = item.get("spm", "")
+        action = str(item.get("action_name", item.get("actionName", "")))
+        if ctx.options.tracking_spec_filter_strict:
+            return bool(spm and action and self._coverage.is_in_spec(spm, action))
+        return spm in self._coverage.spec_spms
+
+    def _filter_body_by_spec(self, body_text: str) -> str | None:
+        """Keep only in-spec events. Returns None if nothing remains."""
+        if not self._coverage:
+            return body_text
+        items = self._parse_body_items(body_text)
+        if not items:
+            return body_text
+        filtered = [item for item in items if self._event_matches_spec(item)]
+        if not filtered:
+            return None
+        if len(filtered) == 1:
+            return json.dumps(filtered[0], ensure_ascii=False)
+        return json.dumps(filtered, ensure_ascii=False)
 
     def response(self, flow: http.HTTPFlow):
         if not self._is_tracking(flow):
@@ -489,15 +538,15 @@ class TrackingCapture:
 
         body_text = flow.request.get_text()
 
+        # Spec-based filtering: drop out-of-doc events; skip request if none remain
+        if self._coverage and ctx.options.tracking_spec_filter:
+            body_text = self._filter_body_by_spec(body_text)
+            if body_text is None:
+                return
+
         all_events: list[tuple[str, str]] = []
         if self._coverage:
             all_events = self._extract_all_events(body_text)
-
-        # Spec-based filtering: skip request if none of its events match spec SPMs
-        if self._coverage and ctx.options.tracking_spec_filter and all_events:
-            spec_spms = self._coverage.spec_spms
-            if not any(spm in spec_spms for spm, _ in all_events):
-                return
 
         entry = {
             "url": flow.request.pretty_url,
