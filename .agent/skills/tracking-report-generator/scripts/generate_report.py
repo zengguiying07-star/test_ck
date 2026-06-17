@@ -25,6 +25,25 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
+VALIDATOR_SCRIPTS = Path(__file__).resolve().parent.parent.parent / "tracking-validator" / "scripts"
+REPORT_SCRIPTS = Path(__file__).resolve().parent
+if VALIDATOR_SCRIPTS.exists() and str(VALIDATOR_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(VALIDATOR_SCRIPTS))
+if str(REPORT_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(REPORT_SCRIPTS))
+
+from report_labels import (
+    LABEL_CAPTURE_COUNT_COL,
+    LABEL_CAPTURE_EVENT_COUNT,
+    LABEL_KIND_DUP_TRIGGER,
+    LABEL_TRACEID_DUP_COUNT,
+    LABEL_TRACEID_MULTI_SUCCESS,
+    SECTION_TRACEID_DUP,
+    TRACEID_DUP_INTRO,
+    capture_overview_bullet,
+    render_metric_glossary_md,
+)
+
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -59,6 +78,8 @@ def parse_args():
                    help="check_reliability.py output JSON (optional)")
     p.add_argument("--coverage",
                    help="check_coverage.py output JSON (optional)")
+    p.add_argument("--integrity",
+                   help="check_data_integrity.py output JSON (optional)")
     p.add_argument("--doc-coverage",
                    help="doc_coverage_summary.json from run_pipeline (optional)")
     p.add_argument("--no-auto-detect", action="store_true",
@@ -84,6 +105,8 @@ _BUNDLE_ARTIFACT_MAP = {
     "coverage": "coverage",
     "doc_coverage": "doc_coverage",
     "doc": "doc",
+    "integrity": "integrity",
+    "verified_events": "verified_events",
 }
 
 
@@ -130,6 +153,12 @@ def apply_bundle(args):
     if bundle.get("doc_coverage_summary"):
         args.doc_coverage_summary = bundle["doc_coverage_summary"]
 
+    if bundle.get("verified_events_summary"):
+        args.verified_events_summary = bundle["verified_events_summary"]
+
+    args.bundle_platform = bundle.get("platform", "both")
+    args._bundle_data = bundle
+
     print(f"[bundle] Loaded from {bundle_path}", file=sys.stderr)
 
 
@@ -143,6 +172,7 @@ _CHECK_FILES = {
     "privacy": "privacy_report.json",
     "sequence": "sequence_report.json",
     "coverage": "coverage_report.json",
+    "integrity": "integrity_report.json",
 }
 
 
@@ -352,7 +382,144 @@ def _md_table(headers: list[str], rows: list[list[str]]) -> str:
     return "\n".join(lines)
 
 
-def render_doc_coverage(doc_coverage: dict | None) -> str:
+def _dim_label(status: str) -> str:
+    icons = {
+        "pass": "✓",
+        "skip": "—",
+        "partial": "△",
+        "diff": "△",
+        "warn": "△",
+        "fail": "✗",
+        "missing": "✗",
+        "missing_side": "△",
+    }
+    return icons.get(status, status)
+
+
+def _overall_label(overall: str) -> str:
+    return {
+        "verified": "验证成功",
+        "partial": "部分通过",
+        "missing": "未覆盖",
+    }.get(overall, overall)
+
+
+def load_verification_matrix(
+    args,
+    doc_coverage: dict | None,
+    ch_data: dict | None,
+    compare_data: dict | None,
+    integrity_data: dict | None,
+) -> dict | None:
+    """Load precomputed summary or build at report time."""
+    candidates: list[dict | None] = []
+    path = getattr(args, "verified_events", None)
+    if path and Path(path).exists():
+        candidates.append(load_json(path))
+    inline = getattr(args, "verified_events_summary", None)
+    if inline:
+        candidates.append(inline)
+
+    for data in candidates:
+        if data and data.get("ch_diff_by_kind"):
+            return data
+
+    if not doc_coverage or not doc_coverage.get("spec_total"):
+        return candidates[0] if candidates else None
+    try:
+        from lib.event_verification import build_event_verification_matrix
+
+        platform = getattr(args, "bundle_platform", None) or "both"
+        return build_event_verification_matrix(
+            doc_coverage,
+            ch_report=ch_data,
+            compare=compare_data,
+            integrity=integrity_data,
+            platform_mode=platform,
+        )
+    except Exception as exc:
+        print(f"WARNING: event verification matrix failed: {exc}", file=sys.stderr)
+        return candidates[0] if candidates else None
+
+
+def render_event_verification(verification: dict | None) -> str:
+    """Render kind-level verification checklist."""
+    if not verification or not verification.get("events"):
+        return ""
+
+    summary = verification["summary"]
+    events = verification["events"]
+    verified = [e for e in events if e["overall"] == "verified"]
+    partial = [e for e in events if e["overall"] == "partial"]
+    missing = [e for e in events if e["overall"] == "missing"]
+
+    lines = ["## 事件验证清单", ""]
+    lines.append(_md_table(
+        ["指标", "数值"],
+        [
+            ["验证成功", f"{summary.get('verified', 0)} / {summary.get('total_spec', 0)}"],
+            ["部分通过", f"{summary.get('partial', 0)} / {summary.get('total_spec', 0)}"],
+            ["未覆盖", f"{summary.get('missing', 0)} / {summary.get('total_spec', 0)}"],
+        ],
+    ))
+    lines.append("")
+
+    if verified:
+        lines.append(f"### 验证成功（{len(verified)}）")
+        lines.append("")
+        rows = []
+        for ev in verified:
+            rows.append([
+                ev.get("spm", ""),
+                ev.get("action_name", ""),
+                ev.get("description", ""),
+                str(ev.get("count", 0)),
+                _dim_label(ev.get("coverage", "")),
+                _dim_label(ev.get("ch", "")),
+                _dim_label(ev.get("compare", "")),
+                _dim_label(ev.get("integrity", "")),
+            ])
+        lines.append(_md_table(
+            ["SPM", "action", "描述", LABEL_CAPTURE_COUNT_COL, "覆盖", "CH", "跨端", "完整性"],
+            rows,
+        ))
+        lines.append("")
+
+    if partial:
+        lines.append(f"### 部分通过（{len(partial)}）")
+        lines.append("")
+        rows = []
+        for ev in partial:
+            failed_dims = []
+            for dim in ("ch", "compare", "integrity"):
+                st = ev.get(dim, "")
+                if st not in ("pass", "skip"):
+                    failed_dims.append(dim)
+            rows.append([
+                ev.get("spm", ""),
+                ev.get("action_name", ""),
+                ev.get("description", ""),
+                str(ev.get("count", 0)),
+                ", ".join(failed_dims) or "—",
+                "; ".join(ev.get("issues", [])) or "—",
+            ])
+        lines.append(_md_table(
+            ["SPM", "action", "描述", LABEL_CAPTURE_COUNT_COL, "未通过项", "问题摘要"],
+            rows,
+        ))
+        lines.append("")
+
+    if missing:
+        lines.append(f"### 未覆盖（{len(missing)}）")
+        lines.append("")
+        lines.append("详见上方「漏抓清单」。")
+        lines.append("")
+
+    return "\n".join(lines)
+
+
+def render_doc_coverage(doc_coverage: dict | None,
+                        verification: dict | None = None) -> str:
     """Render document coverage section (kinds vs raw upload volume)."""
     if not doc_coverage or not doc_coverage.get("spec_total"):
         return ""
@@ -370,10 +537,17 @@ def render_doc_coverage(doc_coverage: dict | None) -> str:
         [
             ["文档预期事件", str(spec_total)],
             ["已捕获（种类）", f"{unique_captured} / {spec_total}（{coverage_rate * 100:.1f}%）"],
-            ["原始上报次数", str(raw_count)],
-            ["重复上报", f"{dup_count}（同事件多次触发）"],
+            [LABEL_CAPTURE_EVENT_COUNT, str(raw_count)],
+            [LABEL_KIND_DUP_TRIGGER, str(dup_count)],
             ["漏抓事件", str(unique_missing)],
         ],
+    ))
+    lines.append("")
+    lines.append(render_metric_glossary_md(
+        unique_captured=unique_captured,
+        spec_total=spec_total,
+        raw_upload=raw_count,
+        dup_upload=dup_count,
     ))
     lines.append("")
 
@@ -394,17 +568,31 @@ def render_doc_coverage(doc_coverage: dict | None) -> str:
 
     captured = doc_coverage.get("captured_events", [])
     if captured:
-        lines.append("### 已捕获事件（按文档）")
+        status_by_key = {}
+        if verification:
+            status_by_key = {e["key"]: e["overall"] for e in verification.get("events", [])}
+
+        title = "### 已覆盖事件（含验证状态）" if status_by_key else "### 已捕获事件（按文档）"
+        lines.append(title)
         lines.append("")
         rows = []
         for ev in captured:
-            rows.append([
+            key = ev.get("key") or f"{ev.get('spm', '')}/{ev.get('action_name', '')}"
+            row = [
                 ev.get("spm", ""),
                 ev.get("action_name", ""),
                 ev.get("description", ""),
-                str(ev.get("count", 0)),
-            ])
-        lines.append(_md_table(["SPM", "action", "描述", "上报次数"], rows))
+            ]
+            if status_by_key:
+                row.append(_overall_label(status_by_key.get(key, "partial")))
+            row.append(str(ev.get("count", 0)))
+            rows.append(row)
+
+        headers = ["SPM", "action", "描述"]
+        if status_by_key:
+            headers.append("综合状态")
+        headers.append(LABEL_CAPTURE_COUNT_COL)
+        lines.append(_md_table(headers, rows))
         lines.append("")
 
     return "\n".join(lines)
@@ -420,9 +608,7 @@ def render_overview(capture_counts: dict, compare_data: dict,
         st = doc_coverage["spec_total"]
         rate = doc_coverage.get("coverage_rate", 0)
         raw = doc_coverage.get("raw_upload_count", 0)
-        lines.append(
-            f"- **文档覆盖**：{uc}/{st}（{rate * 100:.1f}%），原始上报 {raw} 次"
-        )
+        lines.append(capture_overview_bullet(uc, st, rate, raw))
 
     lines.append(
         f"- Android 埋点：{capture_counts['android']} "
@@ -553,7 +739,9 @@ def render_platform_only(compare_data: dict) -> str:
     return "\n".join(lines)
 
 
-def render_clickhouse(ch_data: dict | None) -> str:
+def render_clickhouse(ch_data: dict | None, ch_diff_by_kind: dict | None = None) -> str:
+    from lib.ch_diff_summary import build_ch_diff_by_kind, display_diff_value
+
     lines = ["## ClickHouse 数据写入对账", ""]
     if not ch_data:
         lines.append("*未提供 ClickHouse 对账数据。*")
@@ -573,29 +761,37 @@ def render_clickhouse(ch_data: dict | None) -> str:
                      f"未找到：{stats.get('not_found', 0)}")
         lines.append("")
 
-    # Diff detail table
-    diff_events = [e for e in ch_data.get("events", [])
-                   if e.get("status") == "diff" and e.get("differences")]
-    if diff_events:
-        lines.append("### 差异明细")
+    diff_agg = ch_diff_by_kind or build_ch_diff_by_kind(ch_data)
+    kinds = diff_agg.get("kinds", [])
+    if kinds:
+        lines.append("### 差异明细（按事件种类）")
         lines.append("")
-        rows = []
-        for ev in diff_events:
-            name = ev.get("action_name") or ev.get("spm") or "?"
-            tbl = ev.get("ch_table", "?")
-            for d in ev["differences"]:
+        for kind in kinds:
+            spm = kind.get("spm", "")
+            action = kind.get("action_name", "")
+            diff_n = kind.get("diff_uploads", 0)
+            total_n = kind.get("upload_total", 0)
+            lines.append(f"#### {spm} / action={action}（差异 {diff_n}/{total_n}）")
+            lines.append("")
+            rows = []
+            for f in kind.get("fields", []):
+                cap = display_diff_value(f.get("captured_sample"), empty="(missing)")
+                ch_val = display_diff_value(f.get("ch_sample"), empty="—")
+                if f.get("multi_value"):
+                    cap = f"{cap} 多值 ({f.get('pattern_count', 0)}种)"
+                count_str = f"{f.get('count', 0)}/{f.get('upload_total', 0)}"
                 rows.append([
-                    str(name), d["field"],
-                    str(d.get("captured", ""))[:40],
-                    str(d.get("clickhouse", ""))[:40],
-                    str(tbl),
-                    d["status"],
+                    f["field"],
+                    f.get("status_label", f.get("status", "")),
+                    cap,
+                    ch_val,
+                    count_str,
                 ])
-        lines.append(_md_table(
-            ["事件", "参数字段", "抓包值", "ClickHouse 值", "表", "问题类型"],
-            rows
-        ))
-        lines.append("")
+            lines.append(_md_table(
+                ["字段", "问题类型", "抓包值", "CH 值", "出现次数"],
+                rows,
+            ))
+            lines.append("")
 
     return "\n".join(lines)
 
@@ -605,7 +801,7 @@ def render_duplicates(compare_data: dict) -> str:
     dup = compare_data.get("duplicates")
     if not dup:
         return ""
-    lines = ["## 重复事件检测", ""]
+    lines = [f"## {SECTION_TRACEID_DUP}", "", TRACEID_DUP_INTRO, ""]
     for label, display in [("android", "Android"), ("ios", "iOS")]:
         info = dup.get(label, {})
         dup_count = info.get("duplicate_trace_id_count", 0)
@@ -613,7 +809,7 @@ def render_duplicates(compare_data: dict) -> str:
         unique = info.get("unique_events", 0)
         lines.append(f"### {display}")
         lines.append(f"- 总事件数：{total}，去重后：{unique}")
-        lines.append(f"- 重复 traceId 数：{dup_count}")
+        lines.append(f"- {LABEL_TRACEID_DUP_COUNT}：{dup_count}")
         dup_events = info.get("events_with_duplicates", [])
         if dup_events:
             lines.append("")
@@ -672,7 +868,7 @@ def render_reliability(reliability_data: dict | None) -> str:
     retry = reliability_data.get("retry_analysis", {})
     lines.append(f"- 重试成功：{retry.get('retried_and_succeeded', 0)}")
     lines.append(f"- 失败未重试（数据丢失风险）：{retry.get('failed_not_retried', retry.get('failed_no_retry', 0))}")
-    lines.append(f"- 重复成功（重复上报）：{retry.get('duplicate_success', 0)}")
+    lines.append(f"- {LABEL_TRACEID_MULTI_SUCCESS}：{retry.get('duplicate_success', 0)}")
 
     # Adapt: lost events may be in details.not_retried or retry_analysis.lost_events
     lost = retry.get("lost_events", [])
@@ -893,7 +1089,8 @@ def render_doc_compliance(compare_data: dict, doc_path: str | None) -> str:
 
 
 def render_preview(capture_counts: dict, compare_data: dict, ch_data: dict | None,
-                   doc_coverage: dict | None = None) -> str:
+                   doc_coverage: dict | None = None,
+                   verification: dict | None = None) -> str:
     """Generate a compact preview for user confirmation before full report."""
     events = compare_data.get("events", [])
     matched = sum(1 for e in events if e.get("android") and e.get("ios"))
@@ -919,8 +1116,20 @@ def render_preview(capture_counts: dict, compare_data: dict, ch_data: dict | Non
         st = doc_coverage["spec_total"]
         rate = doc_coverage.get("coverage_rate", 0)
         raw = doc_coverage.get("raw_upload_count", 0)
-        lines.append(f"| 文档覆盖 | {uc}/{st}（{rate * 100:.1f}%）|")
-        lines.append(f"| 原始上报次数 | {raw} |")
+        lines.append(f"| 文档覆盖 | {uc}/{st}（种类，{rate * 100:.1f}%）|")
+        lines.append(f"| {LABEL_CAPTURE_EVENT_COUNT} | {raw} |")
+        dup = doc_coverage.get("duplicate_upload_count", 0)
+        if dup:
+            lines.append(f"| {LABEL_KIND_DUP_TRIGGER} | {dup} |")
+
+    if verification:
+        vs = verification["summary"]
+        lines.append(
+            f"| 验证成功 | {vs.get('verified', 0)}/{vs.get('total_spec', 0)} |"
+        )
+        lines.append(
+            f"| 部分通过 | {vs.get('partial', 0)}/{vs.get('total_spec', 0)} |"
+        )
 
     lines.extend([
         f"| Android 事件总数 | {capture_counts['android']}（业务 {capture_counts['android_business']} / 技术 {capture_counts['android_tech']}）|",
@@ -954,6 +1163,35 @@ def render_preview(capture_counts: dict, compare_data: dict, ch_data: dict | Non
                 lines.append(f"- {len(ch_diff)} 个事件存在字段差异")
             lines.append("")
 
+    if verification:
+        verified = [e for e in verification["events"] if e["overall"] == "verified"]
+        partial = [e for e in verification["events"] if e["overall"] == "partial"]
+        if verified or partial:
+            lines.append("### 事件验证")
+            lines.append("")
+            if verified:
+                lines.append("**验证成功（Top 5）**")
+                lines.append("")
+                lines.append("| SPM | action | 描述 |")
+                lines.append("|-----|--------|------|")
+                for ev in verified[:5]:
+                    lines.append(
+                        f"| `{ev.get('spm', '')}` | {ev.get('action_name', '')} "
+                        f"| {ev.get('description', '')} |"
+                    )
+                lines.append("")
+            if partial:
+                lines.append("**部分通过（Top 5）**")
+                lines.append("")
+                lines.append("| SPM | action | 问题摘要 |")
+                lines.append("|-----|--------|----------|")
+                for ev in partial[:5]:
+                    issues = "; ".join(ev.get("issues", [])) or "—"
+                    lines.append(
+                        f"| `{ev.get('spm', '')}` | {ev.get('action_name', '')} | {issues} |"
+                    )
+                lines.append("")
+
     if android_only or ios_only:
         lines.append("### 平台独有事件")
         lines.append("")
@@ -966,12 +1204,13 @@ def render_preview(capture_counts: dict, compare_data: dict, ch_data: dict | Non
     lines.append("## 完整报告将包含")
     lines.append("")
     lines.append("1. 概览 — 详细事件计数与统计")
-    lines.append("2. 逐事件分析 — 每个差异事件的参数对比表、文档合规、CH 字段差异")
-    lines.append("3. 仅某平台的事件 — 完整列表")
-    lines.append("4. ClickHouse 数据写入对账 — 按表统计 + 差异明细")
-    lines.append("5. 文档合规性总结（如有文档）")
-    lines.append("6. 总结 — 关键问题 + 修复建议")
-    lines.append("7. 质量自检 — 自动化检查清单")
+    lines.append("2. 事件验证清单 — 验证成功 / 部分通过 / 未覆盖")
+    lines.append("3. 逐事件分析 — 每个差异事件的参数对比表、文档合规、CH 字段差异")
+    lines.append("4. 仅某平台的事件 — 完整列表")
+    lines.append("5. ClickHouse 数据写入对账 — 按表统计 + 差异明细")
+    lines.append("6. 文档合规性总结（如有文档）")
+    lines.append("7. 总结 — 关键问题 + 修复建议")
+    lines.append("8. 质量自检 — 自动化检查清单")
     lines.append("")
     lines.append("---")
     lines.append("")
@@ -1222,6 +1461,7 @@ def main():
     sequence_data = load_json(args.sequence) if getattr(args, "sequence", None) else None
     reliability_data = load_json(args.reliability) if getattr(args, "reliability", None) else None
     coverage_data = load_json(args.coverage) if getattr(args, "coverage", None) else None
+    integrity_data = load_json(getattr(args, "integrity", None)) if getattr(args, "integrity", None) else None
 
     # Doc coverage: inline bundle field > artifact file > coverage report fallback
     doc_coverage = getattr(args, "doc_coverage_summary", None)
@@ -1230,9 +1470,15 @@ def main():
     if not doc_coverage and coverage_data:
         doc_coverage = coverage_data.get("doc_coverage")
 
+    verification = load_verification_matrix(
+        args, doc_coverage, ch_data, compare_data, integrity_data
+    )
+
     # Preview mode: compact summary only
     if args.preview:
-        preview = render_preview(capture_counts, compare_data, ch_data, doc_coverage)
+        preview = render_preview(
+            capture_counts, compare_data, ch_data, doc_coverage, verification
+        )
         output_path = args.output or "tracking_report_preview.md"
         with open(output_path, "w") as f:
             f.write(preview)
@@ -1242,9 +1488,13 @@ def main():
     # Build full report
     sections = [f"# {args.title}", ""]
 
-    doc_section = render_doc_coverage(doc_coverage)
+    doc_section = render_doc_coverage(doc_coverage, verification)
     if doc_section:
         sections.append(doc_section)
+
+    verification_section = render_event_verification(verification)
+    if verification_section:
+        sections.append(verification_section)
 
     # Cross-platform sections (only if compare data has events)
     if compare_data.get("events"):
@@ -1262,9 +1512,7 @@ def main():
             st = doc_coverage["spec_total"]
             rate = doc_coverage.get("coverage_rate", 0)
             raw = doc_coverage.get("raw_upload_count", 0)
-            lines.append(
-                f"- **文档覆盖**：{uc}/{st}（{rate * 100:.1f}%），原始上报 {raw} 次"
-            )
+            lines.append(capture_overview_bullet(uc, st, rate, raw))
         if capture_counts["android"]:
             lines.append(f"- Android 埋点：{capture_counts['android']} "
                          f"（业务 {capture_counts['android_business']} / 技术 {capture_counts['android_tech']}）")
@@ -1274,7 +1522,8 @@ def main():
         lines.append("")
         sections.append("\n".join(lines))
 
-    sections.append(render_clickhouse(ch_data))
+    ch_diff_by_kind = (verification or {}).get("ch_diff_by_kind")
+    sections.append(render_clickhouse(ch_data, ch_diff_by_kind))
 
     doc_compliance = render_doc_compliance(compare_data, args.doc)
     if doc_compliance:

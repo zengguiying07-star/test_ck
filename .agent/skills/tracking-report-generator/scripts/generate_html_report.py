@@ -16,6 +16,44 @@ from datetime import datetime
 from pathlib import Path
 from html import escape
 
+# Shared table cell classes for header/body alignment
+_TH_CLS = "py-2 px-2 text-left align-middle whitespace-nowrap"
+_TD_CLS = "py-2 px-2 align-middle"
+_TD_SPM_CLS = "py-2 px-2 align-middle font-mono text-xs"
+VERIFY_PAGE_SIZE = 20
+
+
+def _table_pager_html(pager_class: str, total: int, page_size: int = VERIFY_PAGE_SIZE) -> str:
+    if total <= page_size:
+        return ""
+    total_pages = (total + page_size - 1) // page_size
+    return (
+        f'<div class="{pager_class} flex items-center justify-between mt-3 text-sm" '
+        f'data-page-size="{page_size}" data-total="{total}">\n'
+        f'  <span class="text-gray-500 verify-page-info">第 1 / {total_pages} 页（共 {total} 条）</span>\n'
+        f'  <div class="flex gap-2">\n'
+        f'    <button type="button" class="verify-page-prev px-3 py-1 rounded border border-gray-300 '
+        f'bg-white hover:bg-gray-50 disabled:opacity-40" disabled>上一页</button>\n'
+        f'    <button type="button" class="verify-page-next px-3 py-1 rounded border border-gray-300 '
+        f'bg-white hover:bg-gray-50 disabled:opacity-40">下一页</button>\n'
+        f'  </div>\n'
+        f'</div>\n'
+    )
+
+VALIDATOR_SCRIPTS = Path(__file__).resolve().parent.parent.parent / "tracking-validator" / "scripts"
+REPORT_SCRIPTS = Path(__file__).resolve().parent
+if VALIDATOR_SCRIPTS.exists() and str(VALIDATOR_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(VALIDATOR_SCRIPTS))
+if str(REPORT_SCRIPTS) not in sys.path:
+    sys.path.insert(0, str(REPORT_SCRIPTS))
+
+from report_labels import (
+    LABEL_CAPTURE_COUNT_COL,
+    LABEL_CAPTURE_EVENT_COUNT,
+    capture_kpi_sub,
+    render_metric_glossary_html,
+)
+
 # ---------------------------------------------------------------------------
 # Data Loading
 # ---------------------------------------------------------------------------
@@ -52,6 +90,9 @@ def load_bundle(bundle_path: str) -> dict:
         "capture_spec": None,
         "capture_coverage": None,
         "doc_coverage": None,
+        "integrity": None,
+        "verified_events": None,
+        "ch_diff_by_kind": None,
     }
 
     for key in data:
@@ -64,7 +105,38 @@ def load_bundle(bundle_path: str) -> dict:
     if not data["doc_coverage"] and bundle.get("doc_coverage_summary"):
         data["doc_coverage"] = bundle["doc_coverage_summary"]
 
+    if bundle.get("verified_events_summary"):
+        data["verification"] = bundle["verified_events_summary"]
+    elif data.get("verified_events"):
+        data["verification"] = data["verified_events"]
+
+    verification = data.get("verification")
+    if not verification or not verification.get("ch_diff_by_kind"):
+        rebuilt = _build_verification_runtime(data)
+        if rebuilt:
+            data["verification"] = rebuilt
+
     return data
+
+
+def _build_verification_runtime(data: dict) -> dict | None:
+    doc_cov = data.get("doc_coverage") or data["bundle"].get("doc_coverage_summary")
+    if not doc_cov or not doc_cov.get("spec_total"):
+        return None
+    try:
+        from lib.event_verification import build_event_verification_matrix
+
+        platform = data["bundle"].get("platform", "both")
+        return build_event_verification_matrix(
+            doc_cov,
+            ch_report=data.get("ch_report"),
+            compare=data.get("compare"),
+            integrity=data.get("integrity"),
+            platform_mode=platform,
+        )
+    except Exception as exc:
+        print(f"WARNING: verification matrix: {exc}", file=sys.stderr)
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -124,6 +196,14 @@ def build_summary_cards(data: dict) -> str:
 
     coverage_pct = coverage_rate * 100 if coverage_rate <= 1 else coverage_rate
 
+    verification = data.get("verification") or {}
+    v_summary = verification.get("summary", {})
+    verified_count = v_summary.get("verified", 0)
+    partial_count = v_summary.get("partial", 0)
+    missing_count = v_summary.get("missing", 0)
+    v_total = v_summary.get("total_spec", spec_total)
+    verified_pct = (verified_count / v_total * 100) if v_total else 0
+
     cards = [
         {
             "label": "文档覆盖",
@@ -132,9 +212,15 @@ def build_summary_cards(data: dict) -> str:
             "color": "blue" if coverage_pct >= 80 else "yellow",
         },
         {
-            "label": "原始上报",
+            "label": "验证成功",
+            "value": f"{verified_count}/{v_total}" if v_total else "N/A",
+            "sub": f"{verified_pct:.0f}% 全链路通过 | 部分 {partial_count} | 未覆盖 {missing_count}",
+            "color": "green" if verified_pct >= 80 else "yellow" if verified_count else "red",
+        },
+        {
+            "label": LABEL_CAPTURE_EVENT_COUNT,
             "value": str(raw_upload) if raw_upload else "N/A",
-            "sub": f"重复 {dup_upload} 次" if dup_upload else "上报总次数",
+            "sub": capture_kpi_sub(dup_upload),
             "color": "blue",
         },
         {"label": "事件类型", "value": str(total_events), "sub": f"双端 {matched} | Android独有 {android_only} | iOS独有 {ios_only}", "color": "blue"},
@@ -164,6 +250,197 @@ def build_summary_cards(data: dict) -> str:
     return html
 
 
+def _dim_badge(status: str) -> str:
+    colors = {
+        "pass": "bg-green-100 text-green-800",
+        "verified": "bg-green-100 text-green-800",
+        "skip": "bg-gray-100 text-gray-500",
+        "partial": "bg-yellow-100 text-yellow-800",
+        "diff": "bg-yellow-100 text-yellow-800",
+        "warn": "bg-yellow-100 text-yellow-800",
+        "fail": "bg-red-100 text-red-800",
+        "missing": "bg-red-100 text-red-800",
+        "missing_side": "bg-orange-100 text-orange-800",
+    }
+    labels = {
+        "pass": "✓", "skip": "—", "partial": "△", "diff": "△",
+        "warn": "△", "fail": "✗", "missing": "✗", "missing_side": "△",
+        "verified": "✓",
+    }
+    cls = colors.get(status, "bg-gray-100 text-gray-600")
+    return f'<span class="px-1.5 py-0.5 rounded text-xs font-medium {cls}">{labels.get(status, status)}</span>'
+
+
+def build_verification_section(data: dict) -> str:
+    """Tabbed verification checklist: verified / partial / missing / all."""
+    verification = data.get("verification")
+    if not verification or not verification.get("events"):
+        return ""
+
+    events = verification["events"]
+    summary = verification["summary"]
+    verified = [e for e in events if e["overall"] == "verified"]
+    partial = [e for e in events if e["overall"] == "partial"]
+    missing = [e for e in events if e["overall"] == "missing"]
+
+    html = '<div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6">\n'
+    html += '<h3 class="text-lg font-semibold mb-2">事件验证清单</h3>\n'
+    html += (
+        f'<p class="text-sm text-gray-500 mb-4">'
+        f'验证成功 {summary.get("verified", 0)} | 部分通过 {summary.get("partial", 0)} '
+        f'| 未覆盖 {summary.get("missing", 0)} / 共 {summary.get("total_spec", 0)} 种'
+        f'</p>\n'
+    )
+
+    tabs = [
+        ("all", "全部", events),
+        ("verified", f"验证成功 ({len(verified)})", verified),
+        ("partial", f"部分通过 ({len(partial)})", partial),
+        ("missing", f"未覆盖 ({len(missing)})", missing),
+    ]
+
+    html += '<div class="flex flex-wrap gap-2 mb-4" id="verify-tabs">\n'
+    for tab_id, label, _ in tabs:
+        active = "bg-indigo-600 text-white" if tab_id == "verified" else "bg-gray-100 text-gray-700 hover:bg-gray-200"
+        html += (
+            f'<button type="button" class="verify-tab px-3 py-1.5 rounded-lg text-sm font-medium {active}" '
+            f'data-tab="{tab_id}">{escape(label)}</button>\n'
+        )
+    html += '</div>\n'
+
+    for tab_id, _, rows in tabs:
+        hidden = "" if tab_id == "verified" else " hidden"
+        html += f'<div class="verify-panel{hidden}" data-panel="{tab_id}">\n'
+        if not rows:
+            html += '<p class="text-sm text-gray-500">无数据</p>\n'
+        elif tab_id == "verified":
+            html += '<div class="overflow-x-auto">\n'
+            html += '<table class="w-full text-sm table-fixed border-collapse">\n'
+            html += (
+                '<colgroup>'
+                '<col class="w-[28%]"><col class="w-[7%]"><col class="w-[18%]">'
+                '<col class="w-[7%]"><col class="w-[8%]"><col class="w-[8%]">'
+                '<col class="w-[8%]"><col class="w-[8%]">'
+                '</colgroup>\n'
+                '<thead><tr class="border-b bg-gray-50">'
+                f'<th class="{_TH_CLS}">SPM</th>'
+                f'<th class="{_TH_CLS}">action</th>'
+                f'<th class="{_TH_CLS}">描述</th>'
+                f'<th class="{_TH_CLS}">{LABEL_CAPTURE_COUNT_COL}</th>'
+                f'<th class="{_TH_CLS}">覆盖</th>'
+                f'<th class="{_TH_CLS}">CH</th>'
+                f'<th class="{_TH_CLS}">跨端</th>'
+                f'<th class="{_TH_CLS}">完整性</th>'
+                '</tr></thead><tbody>\n'
+            )
+            for idx, ev in enumerate(rows):
+                html += (
+                    f'<tr class="border-b bg-green-50/40 verify-event-row" data-event-idx="{idx}">'
+                    f'<td class="{_TD_SPM_CLS}">{escape(ev.get("spm", ""))}</td>'
+                    f'<td class="{_TD_CLS}">{escape(str(ev.get("action_name", "")))}</td>'
+                    f'<td class="{_TD_CLS}">{escape(ev.get("description", ""))}</td>'
+                    f'<td class="{_TD_CLS}">{ev.get("count", 0)}</td>'
+                    f'<td class="{_TD_CLS}">{_dim_badge(ev.get("coverage", ""))}</td>'
+                    f'<td class="{_TD_CLS}">{_dim_badge(ev.get("ch", ""))}</td>'
+                    f'<td class="{_TD_CLS}">{_dim_badge(ev.get("compare", ""))}</td>'
+                    f'<td class="{_TD_CLS}">{_dim_badge(ev.get("integrity", ""))}</td>'
+                    f'</tr>\n'
+                )
+            html += '</tbody></table>\n</div>\n'
+            html += _table_pager_html("verify-pager", len(rows))
+        elif tab_id == "partial":
+            html += '<div class="overflow-x-auto">\n'
+            html += '<table class="w-full text-sm table-fixed border-collapse">\n'
+            html += (
+                '<colgroup>'
+                '<col class="w-[30%]"><col class="w-[8%]"><col class="w-[22%]">'
+                '<col class="w-[8%]"><col class="w-[32%]">'
+                '</colgroup>\n'
+                '<thead><tr class="border-b bg-gray-50">'
+                f'<th class="{_TH_CLS}">SPM</th>'
+                f'<th class="{_TH_CLS}">action</th>'
+                f'<th class="{_TH_CLS}">描述</th>'
+                f'<th class="{_TH_CLS}">{LABEL_CAPTURE_COUNT_COL}</th>'
+                f'<th class="{_TH_CLS}">问题摘要</th>'
+                '</tr></thead><tbody>\n'
+            )
+            for idx, ev in enumerate(rows):
+                issues = "; ".join(ev.get("issues", [])) or "—"
+                ch_diffs = ev.get("ch_field_diffs") or []
+                detail_row = ""
+                if ch_diffs:
+                    detail_row = (
+                        f'<tr class="border-b bg-yellow-50/20 verify-event-detail" data-event-idx="{idx}">'
+                        '<td colspan="5" class="px-2 py-2">'
+                        '<table class="w-full text-xs table-fixed border-collapse">'
+                        '<thead><tr class="border-b">'
+                        f'<th class="{_TH_CLS}">字段</th>'
+                        f'<th class="{_TH_CLS}">问题</th>'
+                        f'<th class="{_TH_CLS}">抓包值</th>'
+                        f'<th class="{_TH_CLS}">CH值</th>'
+                        f'<th class="{_TH_CLS}">{LABEL_CAPTURE_COUNT_COL}</th>'
+                        '</tr></thead><tbody>'
+                    )
+                    from lib.ch_diff_summary import display_diff_value
+                    for f in ch_diffs[:8]:
+                        detail_row += (
+                            f'<tr class="border-b">'
+                            f'<td class="{_TD_CLS} font-mono">{escape(f.get("field", ""))}</td>'
+                            f'<td class="{_TD_CLS}">{escape(f.get("status_label", ""))}</td>'
+                            f'<td class="{_TD_CLS} font-mono break-all">{escape(display_diff_value(f.get("captured_sample"), empty="(missing)"))}</td>'
+                            f'<td class="{_TD_CLS} font-mono break-all">{escape(display_diff_value(f.get("ch_sample"), empty="—"))}</td>'
+                            f'<td class="{_TD_CLS}">{f.get("count", 0)}/{f.get("upload_total", 0)}</td>'
+                            f'</tr>'
+                        )
+                    if len(ch_diffs) > 8:
+                        detail_row += f'<tr><td colspan="5" class="text-gray-500 px-2">... 还有 {len(ch_diffs) - 8} 个字段</td></tr>'
+                    detail_row += '</tbody></table></td></tr>'
+                html += (
+                    f'<tr class="border-b bg-yellow-50/40 verify-event-row" data-event-idx="{idx}">'
+                    f'<td class="{_TD_SPM_CLS}">{escape(ev.get("spm", ""))}</td>'
+                    f'<td class="{_TD_CLS}">{escape(str(ev.get("action_name", "")))}</td>'
+                    f'<td class="{_TD_CLS}">{escape(ev.get("description", ""))}</td>'
+                    f'<td class="{_TD_CLS}">{ev.get("count", 0)}</td>'
+                    f'<td class="{_TD_CLS} text-gray-700">{escape(issues)}</td>'
+                    f'</tr>\n'
+                    f'{detail_row}'
+                )
+            html += '</tbody></table>\n</div>\n'
+            html += _table_pager_html("verify-pager", len(rows))
+        else:
+            html += '<div class="overflow-x-auto">\n'
+            html += '<table class="w-full text-sm table-fixed border-collapse">\n'
+            html += (
+                '<colgroup>'
+                '<col class="w-[32%]"><col class="w-[10%]"><col class="w-[28%]"><col class="w-[30%]">'
+                '</colgroup>\n'
+                '<thead><tr class="border-b bg-gray-50">'
+                f'<th class="{_TH_CLS}">SPM</th>'
+                f'<th class="{_TH_CLS}">action</th>'
+                f'<th class="{_TH_CLS}">描述</th>'
+                f'<th class="{_TH_CLS}">状态</th>'
+                '</tr></thead><tbody>\n'
+            )
+            for idx, ev in enumerate(rows):
+                overall = ev.get("overall", "")
+                row_cls = "bg-red-50/40" if overall == "missing" else ""
+                status_label = {"verified": "验证成功", "partial": "部分通过", "missing": "未覆盖"}.get(overall, overall)
+                html += (
+                    f'<tr class="border-b {row_cls} verify-event-row" data-event-idx="{idx}">'
+                    f'<td class="{_TD_SPM_CLS}">{escape(ev.get("spm", ""))}</td>'
+                    f'<td class="{_TD_CLS}">{escape(str(ev.get("action_name", "")))}</td>'
+                    f'<td class="{_TD_CLS}">{escape(ev.get("description", ""))}</td>'
+                    f'<td class="{_TD_CLS}">{_dim_badge(overall if overall != "verified" else "verified")} {escape(status_label)}</td>'
+                    f'</tr>\n'
+                )
+            html += '</tbody></table>\n</div>\n'
+            html += _table_pager_html("verify-pager", len(rows))
+        html += '</div>\n'
+
+    html += '</div>\n'
+    return html
+
+
 def build_missing_events_table(data: dict) -> str:
     """Build table of missing spec events from doc_coverage_summary."""
     doc_cov = data.get("doc_coverage") or data["bundle"].get("doc_coverage_summary") or {}
@@ -171,24 +448,31 @@ def build_missing_events_table(data: dict) -> str:
     if not missing:
         return ""
 
-    html = '<div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6">\n'
+    html = '<div class="bg-white rounded-xl shadow-sm border border-gray-200 p-6 mb-6 missing-events-panel">\n'
     html += f'<h3 class="text-lg font-semibold mb-4">漏抓事件（{len(missing)} 种）</h3>\n'
-    html += '<table class="w-full text-sm">\n'
-    html += '<tr class="border-b bg-gray-50"><th class="py-2 px-2 text-left">SPM</th>'
-    html += '<th class="text-left">action</th><th class="text-left">描述</th>'
-    html += '<th class="text-left">操作提示</th></tr>\n'
-    for ev in missing[:20]:
+    html += '<div class="overflow-x-auto">\n'
+    html += '<table class="w-full text-sm table-fixed border-collapse">\n'
+    html += '<colgroup><col class="w-[30%]"><col class="w-[8%]"><col class="w-[22%]"><col class="w-[40%]"></colgroup>\n'
+    html += (
+        f'<thead><tr class="border-b bg-gray-50">'
+        f'<th class="{_TH_CLS}">SPM</th>'
+        f'<th class="{_TH_CLS}">action</th>'
+        f'<th class="{_TH_CLS}">描述</th>'
+        f'<th class="{_TH_CLS}">操作提示</th>'
+        f'</tr></thead><tbody>\n'
+    )
+    for idx, ev in enumerate(missing):
         html += (
-            f'<tr class="border-b">'
-            f'<td class="py-2 px-2 font-mono text-xs">{escape(ev.get("spm", ""))}</td>'
-            f'<td>{escape(str(ev.get("action_name", "")))}</td>'
-            f'<td>{escape(ev.get("description", ""))}</td>'
-            f'<td class="text-gray-600">{escape(ev.get("trigger_hint", ""))}</td>'
+            f'<tr class="border-b verify-event-row" data-event-idx="{idx}">'
+            f'<td class="{_TD_SPM_CLS}">{escape(ev.get("spm", ""))}</td>'
+            f'<td class="{_TD_CLS}">{escape(str(ev.get("action_name", "")))}</td>'
+            f'<td class="{_TD_CLS}">{escape(ev.get("description", ""))}</td>'
+            f'<td class="{_TD_CLS} text-gray-600">{escape(ev.get("trigger_hint", ""))}</td>'
             f'</tr>\n'
         )
-    if len(missing) > 20:
-        html += f'<tr><td colspan="4" class="py-2 text-xs text-gray-500">... 还有 {len(missing) - 20} 条</td></tr>\n'
-    html += '</table>\n</div>\n'
+    html += '</tbody></table>\n</div>\n'
+    html += _table_pager_html("verify-pager", len(missing))
+    html += '</div>\n'
     return html
 
 
@@ -267,26 +551,34 @@ def build_ch_summary(data: dict) -> str:
     if not ch:
         return '<p class="text-gray-500 italic">ClickHouse 对账未执行</p>'
 
+    from lib.ch_diff_summary import build_ch_diff_by_kind, display_diff_value
+
     total = ch.get("total_events", 0)
     ok = ch.get("ok_count", 0)
     diff = ch.get("diff_count", 0)
     not_found = ch.get("not_found", 0)
 
-    table_stats = ch.get("table_stats", {})
-    events = ch.get("events", [])
+    diff_agg = data.get("ch_diff_by_kind")
+    if not diff_agg:
+        verification = data.get("verification") or {}
+        diff_agg = verification.get("ch_diff_by_kind")
+    if not diff_agg:
+        diff_agg = build_ch_diff_by_kind(ch)
 
-    # Diff field distribution
-    from collections import Counter
-    field_counter = Counter()
-    for ev in events:
-        if ev.get("status") == "diff":
-            for d in ev.get("differences", []):
-                field_counter[d.get("field", "?")] += 1
+    top_fields = diff_agg.get("summary", {}).get("top_fields", [])
+    if not top_fields:
+        from collections import Counter
+        field_counter = Counter()
+        for ev in ch.get("events", []):
+            if ev.get("status") == "diff":
+                for d in ev.get("differences", []):
+                    field_counter[d.get("field", "?")] += 1
+        top_fields = [{"field": f, "count": c} for f, c in field_counter.most_common(10)]
 
-    top_fields = field_counter.most_common(10)
+    rate_pct = f"{ok / total * 100:.1f}%" if total else "—"
 
     html = f'''
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-6">
       <div>
         <h4 class="font-semibold mb-2">对账概览</h4>
         <table class="w-full text-sm">
@@ -294,7 +586,7 @@ def build_ch_summary(data: dict) -> str:
           <tr class="border-b"><td class="py-1">完全一致</td><td class="text-right font-mono text-green-600">{ok}</td></tr>
           <tr class="border-b"><td class="py-1">有差异</td><td class="text-right font-mono text-yellow-600">{diff}</td></tr>
           <tr class="border-b"><td class="py-1">未入库</td><td class="text-right font-mono text-red-600">{not_found}</td></tr>
-          <tr><td class="py-1">一致率</td><td class="text-right font-mono font-bold">{ok/total*100:.1f}%</td></tr>
+          <tr><td class="py-1">一致率</td><td class="text-right font-mono font-bold">{rate_pct}</td></tr>
         </table>
       </div>
       <div>
@@ -302,12 +594,64 @@ def build_ch_summary(data: dict) -> str:
         <table class="w-full text-sm">
           <tr class="border-b bg-gray-100"><th class="py-1 text-left">字段</th><th class="text-right">次数</th></tr>
 '''
-    for field, count in top_fields:
+    for item in top_fields:
+        field = item.get("field", "?")
+        count = item.get("count", 0)
         html += f'          <tr class="border-b"><td class="py-1 font-mono text-xs">{escape(field)}</td><td class="text-right">{count}</td></tr>\n'
 
     html += '''        </table>
       </div>
     </div>'''
+
+    kinds = diff_agg.get("kinds", [])
+    if kinds:
+        html += '<h4 class="font-semibold mb-3">差异详情（按事件种类）</h4>\n'
+        html += '<div class="space-y-2">\n'
+        for i, kind in enumerate(kinds):
+            spm = kind.get("spm", "")
+            action = kind.get("action_name", "")
+            diff_n = kind.get("diff_uploads", 0)
+            total_n = kind.get("upload_total", 0)
+            kind_id = f"ch-kind-{i}"
+            html += f'''
+  <details class="border border-gray-200 rounded-lg bg-gray-50/50">
+    <summary class="cursor-pointer px-4 py-2 font-medium text-sm hover:bg-gray-100 rounded-lg">
+      <span class="font-mono text-xs">{escape(spm)}</span>
+      <span class="text-gray-500"> / action={escape(str(action))}</span>
+      <span class="ml-2 text-yellow-700 text-xs">差异 {diff_n}/{total_n}</span>
+    </summary>
+    <div class="px-4 pb-3 overflow-x-auto">
+      <table class="w-full text-sm table-fixed border-collapse mt-2">
+        <colgroup>
+          <col class="w-[18%]"><col class="w-[14%]"><col class="w-[28%]"><col class="w-[28%]"><col class="w-[12%]">
+        </colgroup>
+        <thead><tr class="border-b bg-white">
+          <th class="{_TH_CLS}">字段</th>
+          <th class="{_TH_CLS}">问题类型</th>
+          <th class="{_TH_CLS}">抓包值</th>
+          <th class="{_TH_CLS}">CH 值</th>
+          <th class="{_TH_CLS}">次数</th>
+        </tr></thead><tbody>
+'''
+            for f in kind.get("fields", []):
+                cap = display_diff_value(f.get("captured_sample"), empty="(missing)")
+                ch_val = display_diff_value(f.get("ch_sample"), empty="—")
+                if f.get("multi_value"):
+                    cap = f"{escape(cap)} <span class='text-gray-500 text-xs'>多值 ({f.get('pattern_count', 0)}种)</span>"
+                else:
+                    cap = escape(cap)
+                html += (
+                    f'<tr class="border-b">'
+                    f'<td class="{_TD_CLS} font-mono text-xs">{escape(f.get("field", ""))}</td>'
+                    f'<td class="{_TD_CLS}">{escape(f.get("status_label", ""))}</td>'
+                    f'<td class="{_TD_CLS} font-mono text-xs break-all">{cap}</td>'
+                    f'<td class="{_TD_CLS} font-mono text-xs break-all">{escape(ch_val)}</td>'
+                    f'<td class="{_TD_CLS}">{f.get("count", 0)}/{f.get("upload_total", 0)}</td>'
+                    f'</tr>\n'
+                )
+            html += '        </tbody></table>\n    </div>\n  </details>\n'
+        html += '</div>\n'
+
     return html
 
 
@@ -411,6 +755,14 @@ def generate_html(data: dict, title: str = "埋点验证仪表盘") -> str:
     platform = bundle.get("platform", "both")
 
     summary_cards = build_summary_cards(data)
+    doc_cov = data.get("doc_coverage") or bundle.get("doc_coverage_summary") or {}
+    metric_glossary = render_metric_glossary_html(
+        unique_captured=doc_cov.get("unique_captured", 0),
+        spec_total=doc_cov.get("spec_total", 0),
+        raw_upload=doc_cov.get("raw_upload_count", 0),
+        dup_upload=doc_cov.get("duplicate_upload_count", 0),
+    )
+    verification_section = build_verification_section(data)
     missing_section = build_missing_events_table(data)
     platform_chart_data = build_platform_chart(data)
     timeliness_chart_data = build_timeliness_chart(data)
@@ -453,6 +805,10 @@ def generate_html(data: dict, title: str = "埋点验证仪表盘") -> str:
 
     <!-- Summary Cards -->
     {summary_cards}
+
+    {metric_glossary}
+
+    {verification_section}
 
     {missing_section}
 
@@ -549,6 +905,57 @@ def generate_html(data: dict, title: str = "埋点验证仪表盘") -> str:
         }}
       }});
     }}
+  </script>
+  <script>
+    document.querySelectorAll('.verify-tab').forEach(btn => {{
+      btn.addEventListener('click', () => {{
+        const tab = btn.dataset.tab;
+        document.querySelectorAll('.verify-tab').forEach(b => {{
+          b.className = 'verify-tab px-3 py-1.5 rounded-lg text-sm font-medium bg-gray-100 text-gray-700 hover:bg-gray-200';
+        }});
+        btn.className = 'verify-tab px-3 py-1.5 rounded-lg text-sm font-medium bg-indigo-600 text-white';
+        document.querySelectorAll('.verify-panel').forEach(p => {{
+          p.classList.toggle('hidden', p.dataset.panel !== tab);
+        }});
+      }});
+    }});
+
+    function initTablePagination(container) {{
+      const pager = container.querySelector('.verify-pager');
+      if (!pager) return;
+      const pageSize = parseInt(pager.dataset.pageSize || '20', 10);
+      const eventRows = container.querySelectorAll('tr.verify-event-row');
+      const total = eventRows.length;
+      if (total <= pageSize) return;
+      let page = 1;
+      const totalPages = Math.ceil(total / pageSize);
+      const info = pager.querySelector('.verify-page-info');
+      const prev = pager.querySelector('.verify-page-prev');
+      const next = pager.querySelector('.verify-page-next');
+
+      function setVisible(eventIdx, visible) {{
+        container.querySelectorAll(`tr[data-event-idx="${{eventIdx}}"]`).forEach(r => {{
+          r.classList.toggle('hidden', !visible);
+        }});
+      }}
+
+      function showPage(target) {{
+        page = Math.max(1, Math.min(target, totalPages));
+        eventRows.forEach((row, idx) => {{
+          const visible = idx >= (page - 1) * pageSize && idx < page * pageSize;
+          setVisible(row.dataset.eventIdx, visible);
+        }});
+        if (info) info.textContent = `第 ${{page}} / ${{totalPages}} 页（共 ${{total}} 条）`;
+        if (prev) prev.disabled = page <= 1;
+        if (next) next.disabled = page >= totalPages;
+      }}
+
+      prev?.addEventListener('click', () => showPage(page - 1));
+      next?.addEventListener('click', () => showPage(page + 1));
+      showPage(1);
+    }}
+
+    document.querySelectorAll('.verify-panel, .missing-events-panel').forEach(initTablePagination);
   </script>
 </body>
 </html>'''

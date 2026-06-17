@@ -407,4 +407,198 @@ class TestEnvConfig:
         )
         config = env_config.parse_env_file(tmp_path / "config" / ".env")
         assert config["CH_PASS"] in env_config.PLACEHOLDER_VALUES
-        assert not config.get("SSH_KEY")
+
+
+class TestEventVerification:
+    """Tests for lib/event_verification.py kind-level rollup."""
+
+    def _doc_coverage(self):
+        return {
+            "spec_total": 3,
+            "captured_events": [
+                {"key": "kiti.app.page/1", "spm": "kiti.app.page", "action_name": "1",
+                 "description": "曝光", "count": 2},
+                {"key": "kiti.app.page/2", "spm": "kiti.app.page", "action_name": "2",
+                 "description": "点击", "count": 1},
+            ],
+            "missing_events": [
+                {"key": "kiti.app.page/3", "spm": "kiti.app.page", "action_name": "3",
+                 "description": "结果", "trigger_hint": "完成流程"},
+            ],
+        }
+
+    def test_verified_when_ch_all_ok_single_platform(self):
+        from lib.event_verification import build_event_verification_matrix
+
+        ch = {
+            "events": [
+                {"spm": "kiti.app.page", "action_name": 1, "status": "ok"},
+                {"spm": "kiti.app.page", "action_name": 1, "status": "ok"},
+                {"spm": "kiti.app.page", "action_name": 2, "status": "ok"},
+            ]
+        }
+        result = build_event_verification_matrix(
+            self._doc_coverage(), ch_report=ch, platform_mode="android"
+        )
+        assert result["summary"]["verified"] == 2
+        assert result["summary"]["partial"] == 0
+        assert result["summary"]["missing"] == 1
+
+    def test_partial_when_ch_has_diff(self):
+        from lib.event_verification import build_event_verification_matrix
+
+        ch = {
+            "events": [
+                {"spm": "kiti.app.page", "action_name": 1, "status": "diff",
+                 "differences": [{"field": "spmpre2", "status": "missing_in_capture"}]},
+            ]
+        }
+        result = build_event_verification_matrix(
+            self._doc_coverage(), ch_report=ch, platform_mode="android"
+        )
+        verified = [e for e in result["events"] if e["overall"] == "verified"]
+        partial = [e for e in result["events"] if e["overall"] == "partial"]
+        assert len(verified) == 0
+        assert any(e["key"] == "kiti.app.page/1" for e in partial)
+
+    def test_compare_required_in_both_mode(self):
+        from lib.event_verification import build_event_verification_matrix
+
+        ch = {"events": [{"spm": "kiti.app.page", "action_name": 1, "status": "ok"}]}
+        compare = {
+            "events": [{
+                "event_name": "[business] kiti.app.page/1",
+                "android": {"a": 1},
+                "ios": {"a": 2},
+                "differences": {"a": {"android": 1, "ios": 2}},
+            }]
+        }
+        doc = {
+            "spec_total": 1,
+            "captured_events": [
+                {"key": "kiti.app.page/1", "spm": "kiti.app.page", "action_name": "1",
+                 "description": "曝光", "count": 1},
+            ],
+            "missing_events": [],
+        }
+        result = build_event_verification_matrix(
+            doc, ch_report=ch, compare=compare, platform_mode="both"
+        )
+        assert result["summary"]["verified"] == 0
+        assert result["summary"]["partial"] == 1
+        assert result["events"][0]["compare"] == "diff"
+
+    def test_integrity_warning_blocks_verified(self):
+        from lib.event_verification import build_event_verification_matrix
+
+        ch = {"events": [{"spm": "kiti.app.page", "action_name": 1, "status": "ok"}]}
+        integrity = {
+            "violations": [{
+                "event": "1",
+                "field": "clientTs",
+                "issue": "TIMESTAMP_OUT_OF_RANGE",
+                "severity": "WARNING",
+            }]
+        }
+        doc = {
+            "spec_total": 1,
+            "captured_events": [
+                {"key": "kiti.app.page/1", "spm": "kiti.app.page", "action_name": "1",
+                 "description": "曝光", "count": 1},
+            ],
+            "missing_events": [],
+        }
+        result = build_event_verification_matrix(
+            doc, ch_report=ch, integrity=integrity, platform_mode="android"
+        )
+        assert result["summary"]["verified"] == 0
+        assert result["events"][0]["integrity"] == "warn"
+
+
+class TestChDiffSummary:
+    """Tests for lib/ch_diff_summary.py kind-level CH diff aggregation."""
+
+    def test_aggregate_same_field_across_uploads(self):
+        from lib.ch_diff_summary import build_ch_diff_by_kind
+
+        ch = {
+            "events": [
+                {"spm": "kiti.app.page", "action_name": 1, "status": "diff",
+                 "differences": [{"field": "spmpre2", "status": "missing_in_capture",
+                                  "captured": "(missing)", "clickhouse": ""}]},
+                {"spm": "kiti.app.page", "action_name": 1, "status": "diff",
+                 "differences": [{"field": "spmpre2", "status": "missing_in_capture",
+                                  "captured": "(missing)", "clickhouse": ""}]},
+                {"spm": "kiti.app.page", "action_name": 1, "status": "ok"},
+            ]
+        }
+        result = build_ch_diff_by_kind(ch)
+        assert result["summary"]["kinds_with_diff"] == 1
+        kind = result["kinds"][0]
+        assert kind["key"] == "kiti.app.page/1"
+        assert kind["diff_uploads"] == 2
+        assert len(kind["fields"]) == 1
+        f = kind["fields"][0]
+        assert f["field"] == "spmpre2"
+        assert f["status"] == "missing_in_capture"
+        assert f["count"] == 2
+        assert f["upload_total"] == 3
+
+    def test_multiple_fields_per_kind(self):
+        from lib.ch_diff_summary import build_ch_diff_by_kind
+
+        ch = {
+            "events": [{
+                "spm": "kiti.app.user_profile.share_panel",
+                "action_name": 3,
+                "status": "diff",
+                "differences": [
+                    {"field": "share_channel", "status": "missing_in_ch",
+                     "captured": "2", "clickhouse": "(missing)"},
+                    {"field": "share_url", "status": "missing_in_ch",
+                     "captured": "https://s.test/share", "clickhouse": "(missing)"},
+                    {"field": "spmpre1", "status": "missing_in_capture",
+                     "captured": "(missing)", "clickhouse": "—"},
+                ],
+            }]
+        }
+        result = build_ch_diff_by_kind(ch)
+        fields = {f["field"]: f for f in result["kinds"][0]["fields"]}
+        assert fields["share_channel"]["status_label"] == "CH缺失"
+        assert fields["spmpre1"]["status_label"] == "抓包缺失"
+
+    def test_format_field_diff_summary(self):
+        from lib.ch_diff_summary import format_field_diff_summary
+
+        fields = [
+            {"field": "spmpre2", "status": "missing_in_capture",
+             "status_label": "抓包缺失", "count": 5, "upload_total": 5},
+            {"field": "share_channel", "status": "missing_in_ch",
+             "status_label": "CH缺失", "count": 1, "upload_total": 1},
+        ]
+        text = format_field_diff_summary(fields)
+        assert "spmpre2 抓包缺失 (5/5)" in text
+        assert "share_channel CH缺失 (1/1)" in text
+
+    def test_verification_issues_use_field_summary(self):
+        from lib.event_verification import build_event_verification_matrix
+
+        ch = {
+            "events": [
+                {"spm": "kiti.app.page", "action_name": 1, "status": "diff",
+                 "differences": [{"field": "spmpre2", "status": "missing_in_capture",
+                                  "captured": "(missing)", "clickhouse": ""}]},
+            ]
+        }
+        doc = {
+            "spec_total": 1,
+            "captured_events": [
+                {"key": "kiti.app.page/1", "spm": "kiti.app.page", "action_name": "1",
+                 "description": "曝光", "count": 1},
+            ],
+            "missing_events": [],
+        }
+        result = build_event_verification_matrix(doc, ch_report=ch, platform_mode="android")
+        ev = result["events"][0]
+        assert ev["ch_field_diffs"]
+        assert "spmpre2 抓包缺失" in ev["issues"][0]

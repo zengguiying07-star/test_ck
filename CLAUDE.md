@@ -23,7 +23,7 @@ tracking-capture:
 tracking-validator:
   run_pipeline.py（端到端编排器，SSH 隧道自动管理）
     → spec 二次过滤（默认按 capture_spec.json，--no-spec-filter 跳过）
-    → doc_coverage_summary.json（M/N 种类 + 原始上报次数）
+    → doc_coverage_summary.json（M/N 种类 + 抓包事件条数）
     → split_capture.py（按平台拆分）
     → convert_for_compare.py（按 spm/action_name 去重 + 分组）
     → compare_tracking.py（跨平台差异对比）
@@ -73,7 +73,7 @@ tracking-report-generator:
 | 脚本 | 职责 |
 |------|------|
 | `generate_report.py` | 聚合 bundle + 各阶段 JSON，输出 Markdown 报告（含 `## 文档覆盖率` 章节） |
-| `generate_html_report.py` | 消费 bundle，输出 HTML 仪表盘（KPI：M/N 种类 + 原始上报次数） |
+| `generate_html_report.py` | 消费 bundle，输出 HTML 仪表盘（KPI：M/N 种类 + 抓包事件条数） |
 
 ## 关键配置
 
@@ -118,7 +118,8 @@ mitmdump -p 8080 --set listen_host=0.0.0.0 \
 ### 文档覆盖率口径
 
 - **种类覆盖 M/N**：按 `spm/action_name` 复合键统计 spec 内已抓到的独立事件种类
-- **原始上报 X 次**：NDJSON 行内事件总数（含重复，不去重）
+- **抓包事件条数 X**：mitmproxy 代理流量内事件总条数（不去重）
+- **同种类重复触发**：同一 spm+action 超出首次的条数合计（非 traceId 重复）
 - **CH 对账**：按 traceId 逐条比对，与种类统计独立
 
 ### 天然差异过滤

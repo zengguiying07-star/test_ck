@@ -124,8 +124,11 @@ python3 .agent/skills/tracking-report-generator/scripts/generate_report.py \
     "ios_capture": "raw/tracking_ios.json",
     "ch_report": "reports/validation_report.json",
     "reliability": "reports/reliability_report.json",
+    "verified_events": "reports/verified_events_summary.json",
+    "ch_diff_by_kind": "reports/ch_diff_by_kind.json",
     ...
   },
+  "verified_events_summary": { "summary": {...}, "events": [...] },
   "include_tech": false,
   "checks_summary": {"reliability": "pass", "privacy": "pass", ...}
 }
@@ -144,19 +147,21 @@ python3 .agent/skills/tracking-report-generator/scripts/generate_report.py \
 
 生成的完整报告包含（按可用数据自动裁剪）：
 
-1. **概览** — Android/iOS 事件计数（按业务/技术拆分），匹配/仅单平台事件数。当 `include_tech=false`（默认）时不统计技术埋点
-2. **逐事件分析** — 仅列出有差异的事件，包含跨平台参数对比、文档合规、CH 字段差异
-3. **仅某平台的事件** — Android 独有 / iOS 独有事件列表
-4. **重复事件检测** — 重复 traceId 统计
-5. **数据量级异常检测** — 跨平台数量比对
-6. **ClickHouse 数据写入对账** — 按表统计 + 差异明细表
-7. **上报可靠性** — HTTP 成功率、重试行为、数据丢失风险
-8. **上报实时性** — 客户端→服务端延迟统计、超阈值事件
-9. **隐私合规检查** — PII 明文传输扫描
-10. **埋点时序/漏斗校验** — 漏斗完成率、乱序/缺失步骤检测
-11. **文档合规性总结** — 参数合规率（如有文档）
-12. **总结** — 关键问题 Top 5 + 修复建议
-13. **质量自检** — 自动化检查清单（命名规范、失败态字段、action_name 规范等）
+1. **文档覆盖率** — 种类 M/N、漏抓清单、已覆盖事件（含验证状态列）
+2. **事件验证清单** — 验证成功 / 部分通过 / 未覆盖 三表，全链路口径 rollup
+3. **概览** — Android/iOS 事件计数（按业务/技术拆分），匹配/仅单平台事件数。当 `include_tech=false`（默认）时不统计技术埋点
+4. **逐事件分析** — 仅列出有差异的事件，包含跨平台参数对比、文档合规、CH 字段差异
+5. **仅某平台的事件** — Android 独有 / iOS 独有事件列表
+6. **traceId 重复检测（跨端对比）** — 相同 traceId 多份上报（与「同种类重复触发」不同）
+7. **数据量级异常检测** — 跨平台数量比对
+8. **ClickHouse 数据写入对账** — 按表统计 + **按事件种类分组的字段差异明细**（抓包值 vs CH 值）
+9. **上报可靠性** — HTTP 成功率、重试行为、数据丢失风险
+10. **上报实时性** — 客户端→服务端延迟统计、超阈值事件
+11. **隐私合规检查** — PII 明文传输扫描
+12. **埋点时序/漏斗校验** — 漏斗完成率、乱序/缺失步骤检测
+13. **文档合规性总结** — 参数合规率（如有文档）
+14. **总结** — 关键问题 Top 5 + 修复建议
+15. **质量自检** — 自动化检查清单（命名规范、失败态字段、action_name 规范等）
 
 ## HTML 仪表盘模式
 
@@ -168,10 +173,14 @@ python3 .agent/skills/tracking-report-generator/scripts/generate_html_report.py 
 ```
 
 仪表盘包含：
-- **6 个 KPI 卡片**：事件类型数、CH 入库率、上报成功率、延迟 P95、隐私问题、文档覆盖率
+- **KPI 卡片**：文档覆盖、**验证成功 X/Y**、**抓包事件条数**、CH 入库率、上报成功率、延迟 P95、隐私问题
+- **指标口径说明**：KPI 下方可折叠块，解释抓包条数 vs traceId 重复 vs CH 对账
+- **事件验证清单**：Tab 切换（全部 / 验证成功 / 部分通过 / 未覆盖），验证成功表含四维状态
+- **漏抓事件表**
 - **事件平台分布**：环形图（双端/Android独有/iOS独有）
 - **延迟分布**：柱状图 + Mean/P95/P99 标注
-- **CH 对账详情**：一致率 + 差异字段 Top 10
+- **CH 对账详情**：一致率 + 差异字段 Top 10 + **按种类展开的手风琴字段对比表**
+- **部分通过 Tab**：问题摘要 + CH 字段差异子表（如有）
 - **隐私合规**：CRITICAL/WARNING 分级告警卡片
 - **问题清单**：按严重程度排序的修复建议
 

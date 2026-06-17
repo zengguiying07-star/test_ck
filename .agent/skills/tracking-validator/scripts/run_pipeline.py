@@ -442,6 +442,52 @@ def main():
     else:
         print(f"\n[stage 5] SKIP — user requested --skip-checks")
 
+    # Build verified events summary (kind-level rollup for report generator)
+    verified_events_summary = None
+    verified_events_path = reports_dir / "verified_events_summary.json"
+    ch_diff_by_kind = None
+    ch_diff_path = reports_dir / "ch_diff_by_kind.json"
+    if doc_coverage_summary:
+        try:
+            from lib.event_verification import build_event_verification_matrix
+            from lib.ch_diff_summary import build_ch_diff_by_kind
+
+            ch_data = None
+            if ch_output.exists():
+                with open(ch_output) as f:
+                    ch_data = json.load(f)
+            compare_data = None
+            if compare_output and compare_output.exists():
+                with open(compare_output) as f:
+                    compare_data = json.load(f)
+            integrity_data = None
+            integrity_path = reports_dir / "integrity_report.json"
+            if integrity_path.exists():
+                with open(integrity_path) as f:
+                    integrity_data = json.load(f)
+
+            if ch_data:
+                ch_diff_by_kind = build_ch_diff_by_kind(ch_data)
+                with open(ch_diff_path, "w") as f:
+                    json.dump(ch_diff_by_kind, f, ensure_ascii=False, indent=2)
+
+            verified_events_summary = build_event_verification_matrix(
+                doc_coverage_summary,
+                ch_report=ch_data,
+                compare=compare_data,
+                integrity=integrity_data,
+                platform_mode=args.platform,
+            )
+            with open(verified_events_path, "w") as f:
+                json.dump(verified_events_summary, f, ensure_ascii=False, indent=2)
+            s = verified_events_summary["summary"]
+            print(
+                f"\n[verified-events] {s['verified']}/{s['total_spec']} verified, "
+                f"{s['partial']} partial, {s['missing']} missing"
+            )
+        except Exception as exc:
+            print(f"\n[verified-events] WARNING: failed to build summary: {exc}")
+
     # Write report_bundle.json (for tracking-report-generator to consume)
     def _rel(p: Path) -> str | None:
         """Convert to path relative to output_dir, or None if not exists."""
@@ -497,10 +543,13 @@ def main():
             "capture_spec": _rel(output_dir / "capture_spec.json"),
             "capture_coverage": _rel(coverage_path),
             "doc_coverage": _rel(doc_coverage_path),
+            "verified_events": _rel(verified_events_path),
+            "ch_diff_by_kind": _rel(ch_diff_path),
         },
         "checks_summary": checks_summary,
         "capture_coverage": coverage_info,
         "doc_coverage_summary": doc_coverage_summary,
+        "verified_events_summary": verified_events_summary,
         "include_tech": args.include_tech,
         "pipeline_info": {
             "skip_ch": args.skip_ch,

@@ -1,0 +1,2 @@
+{"sessionId": "17dabf", "hypothesisId": "H1", "location": "build_verification_section", "message": "verification_table_stats", "data": {"all": 72, "verified": 11, "partial": 31, "missing": 30, "page_size": 20, "has_pager": true}, "timestamp": 1781701274917}
+{"sessionId": "17dabf", "hypothesisId": "H3", "location": "build_missing_events_table", "message": "missing_table_stats", "data": {"total": 30, "page_size": 20, "has_pager": true}, "timestamp": 1781701274918}
