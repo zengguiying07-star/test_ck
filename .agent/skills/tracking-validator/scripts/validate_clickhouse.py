@@ -51,6 +51,7 @@ SCRIPTS_DIR = Path(__file__).parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from lib.env_config import ensure_env_config, load_env
+from lib.ch_field_diagnosis import build_ch_probe
 
 # Auto-load config/.env on import
 load_env()
@@ -513,10 +514,12 @@ def main():
                 continue
 
             results_data["matched"] += 1
-            ch_normalized = normalize_ch_record(ch_row)
+            ch_row_copy = dict(ch_row)
+            ch_probe = build_ch_probe(ch_row_copy)
+            ch_normalized = normalize_ch_record(ch_row_copy)
             diffs = compare(event, ch_normalized, ignore)
 
-            results_data["events"].append({
+            event_result = {
                 "index": i,
                 "action_name": event.get("action_name"),
                 "spm": event.get("spm"),
@@ -525,7 +528,10 @@ def main():
                 "ch_table": tbl,
                 "status": "ok" if not diffs else "diff",
                 "differences": diffs,
-            })
+            }
+            if diffs:
+                event_result["ch_probe"] = ch_probe
+            results_data["events"].append(event_result)
 
             if args.verbose and diffs:
                 print(f"\n[{i}] [{tbl}] {event.get('spm', '?')} / action={event.get('action_name', '?')} "
@@ -560,7 +566,9 @@ def main():
                         for e in list(not_found_events):
                             tid = e.get(match_key)
                             if tid and tid in retry_rows:
-                                ch_normalized = normalize_ch_record(retry_rows[tid])
+                                retry_row = dict(retry_rows[tid])
+                                ch_probe = build_ch_probe(retry_row)
+                                ch_normalized = normalize_ch_record(retry_row)
                                 orig_event = None
                                 for _, ev in with_key:
                                     if ev.get(match_key) == tid:
@@ -570,6 +578,10 @@ def main():
                                     diffs = compare(orig_event, ch_normalized, ignore)
                                     e["status"] = "ok" if not diffs else "diff"
                                     e["differences"] = diffs
+                                    if diffs:
+                                        e["ch_probe"] = ch_probe
+                                    else:
+                                        e.pop("ch_probe", None)
                                     e["_retry_round"] = retry_round
                                     results_data["matched"] += 1
                                     results_data["not_found"] -= 1

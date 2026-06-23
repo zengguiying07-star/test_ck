@@ -244,6 +244,7 @@ def build_event_verification_matrix(
     integrity: dict | None = None,
     *,
     ch_ignore_fields: set[str] | frozenset[str] | None = None,
+    field_diagnosis: dict | None = None,
     platform_mode: str = "both",
 ) -> dict:
     """Build kind-level verification matrix for report rendering."""
@@ -259,7 +260,11 @@ def build_event_verification_matrix(
     captured_keys = set(captured_map.keys())
 
     ch_groups = _rollup_ch(ch_report, ignore)
-    ch_diff_by_kind = build_ch_diff_by_kind(ch_report, ch_ignore_fields=ignore)
+    ch_diff_by_kind = build_ch_diff_by_kind(
+        ch_report,
+        ch_ignore_fields=ignore,
+        field_diagnosis=field_diagnosis,
+    )
     compare_map = _rollup_compare(compare, platform_mode)
     integrity_index = _build_integrity_index(integrity, captured_keys)
 

@@ -739,7 +739,48 @@ def render_platform_only(compare_data: dict) -> str:
     return "\n".join(lines)
 
 
-def render_clickhouse(ch_data: dict | None, ch_diff_by_kind: dict | None = None) -> str:
+def render_ch_field_diagnosis(ch_field_diagnosis: dict | None) -> str:
+    """Render CH missing_in_ch field storage diagnosis section."""
+    if not ch_field_diagnosis or not ch_field_diagnosis.get("fields"):
+        return ""
+
+    lines = ["### CH 字段落库诊断", ""]
+    summary = ch_field_diagnosis.get("summary", {})
+    lines.append(
+        f"- 已诊断 `missing_in_ch` 字段：**{summary.get('fields_diagnosed', 0)}** 个"
+    )
+    action_dist = summary.get("action_distribution", [])
+    if action_dist:
+        parts = [f"{item.get('label', item.get('action'))} ({item.get('count', 0)})" for item in action_dist[:5]]
+        lines.append(f"- 归因分布：{'; '.join(parts)}")
+    lines.append("")
+
+    rows = []
+    for item in ch_field_diagnosis.get("fields", [])[:20]:
+        schema = item.get("schema", {})
+        storage = "独立列" if schema.get("expected_storage") == "column" else "extra"
+        rows.append([
+            item.get("field", ""),
+            storage,
+            str(item.get("occurrence_count", 0)),
+            item.get("hint", ""),
+            item.get("suggested_action_label", item.get("suggested_action", "")),
+        ])
+    if rows:
+        lines.append(_md_table(
+            ["字段", "预期落库", "出现次数", "排查提示", "建议操作"],
+            rows,
+        ))
+        lines.append("")
+    return "\n".join(lines)
+
+
+def render_clickhouse(
+    ch_data: dict | None,
+    ch_diff_by_kind: dict | None = None,
+    *,
+    field_diagnosis: dict | None = None,
+) -> str:
     from lib.ch_diff_summary import build_ch_diff_by_kind, display_diff_value
 
     lines = ["## ClickHouse 数据写入对账", ""]
@@ -761,8 +802,17 @@ def render_clickhouse(ch_data: dict | None, ch_diff_by_kind: dict | None = None)
                      f"未找到：{stats.get('not_found', 0)}")
         lines.append("")
 
-    diff_agg = ch_diff_by_kind or build_ch_diff_by_kind(ch_data)
+    diag_section = render_ch_field_diagnosis(field_diagnosis)
+    if diag_section:
+        lines.append(diag_section)
+
+    diff_agg = ch_diff_by_kind or build_ch_diff_by_kind(ch_data, field_diagnosis=field_diagnosis)
     kinds = diff_agg.get("kinds", [])
+    has_hints = any(
+        f.get("hint")
+        for kind in kinds
+        for f in kind.get("fields", [])
+    )
     if kinds:
         lines.append("### 差异明细（按事件种类）")
         lines.append("")
@@ -780,17 +830,20 @@ def render_clickhouse(ch_data: dict | None, ch_diff_by_kind: dict | None = None)
                 if f.get("multi_value"):
                     cap = f"{cap} 多值 ({f.get('pattern_count', 0)}种)"
                 count_str = f"{f.get('count', 0)}/{f.get('upload_total', 0)}"
-                rows.append([
+                row = [
                     f["field"],
                     f.get("status_label", f.get("status", "")),
                     cap,
                     ch_val,
                     count_str,
-                ])
-            lines.append(_md_table(
-                ["字段", "问题类型", "抓包值", "CH 值", "出现次数"],
-                rows,
-            ))
+                ]
+                if has_hints:
+                    row.append(f.get("hint") or f.get("suggested_action_label") or "—")
+                rows.append(row)
+            headers = ["字段", "问题类型", "抓包值", "CH 值", "出现次数"]
+            if has_hints:
+                headers.append("排查提示")
+            lines.append(_md_table(headers, rows))
             lines.append("")
 
     return "\n".join(lines)
@@ -1523,7 +1576,17 @@ def main():
         sections.append("\n".join(lines))
 
     ch_diff_by_kind = (verification or {}).get("ch_diff_by_kind")
-    sections.append(render_clickhouse(ch_data, ch_diff_by_kind))
+    ch_field_diagnosis = None
+    bundle = getattr(args, "_bundle_data", None)
+    if bundle:
+        ch_field_diagnosis = bundle.get("ch_field_diagnosis")
+    if not ch_field_diagnosis and verification:
+        ch_field_diagnosis = verification.get("ch_field_diagnosis")
+    sections.append(render_clickhouse(
+        ch_data,
+        ch_diff_by_kind,
+        field_diagnosis=ch_field_diagnosis,
+    ))
 
     doc_compliance = render_doc_compliance(compare_data, args.doc)
     if doc_compliance:

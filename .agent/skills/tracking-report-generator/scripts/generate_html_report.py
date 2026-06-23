@@ -93,6 +93,7 @@ def load_bundle(bundle_path: str) -> dict:
         "integrity": None,
         "verified_events": None,
         "ch_diff_by_kind": None,
+        "ch_field_diagnosis": None,
     }
 
     for key in data:
@@ -109,6 +110,11 @@ def load_bundle(bundle_path: str) -> dict:
         data["verification"] = bundle["verified_events_summary"]
     elif data.get("verified_events"):
         data["verification"] = data["verified_events"]
+
+    if not data.get("ch_field_diagnosis") and bundle.get("ch_field_diagnosis"):
+        data["ch_field_diagnosis"] = bundle["ch_field_diagnosis"]
+    elif not data.get("ch_field_diagnosis") and data.get("verification"):
+        data["ch_field_diagnosis"] = data["verification"].get("ch_field_diagnosis")
 
     verification = data.get("verification")
     if not verification or not verification.get("ch_diff_by_kind"):
@@ -379,10 +385,12 @@ def build_verification_section(data: dict) -> str:
                         f'<th class="{_TH_CLS}">抓包值</th>'
                         f'<th class="{_TH_CLS}">CH值</th>'
                         f'<th class="{_TH_CLS}">{LABEL_CAPTURE_COUNT_COL}</th>'
+                        f'<th class="{_TH_CLS}">排查提示</th>'
                         '</tr></thead><tbody>'
                     )
                     from lib.ch_diff_summary import display_diff_value
                     for f in ch_diffs[:8]:
+                        hint = f.get("hint") or f.get("suggested_action_label") or "—"
                         detail_row += (
                             f'<tr class="border-b">'
                             f'<td class="{_TD_CLS} font-mono">{escape(f.get("field", ""))}</td>'
@@ -390,10 +398,11 @@ def build_verification_section(data: dict) -> str:
                             f'<td class="{_TD_CLS} font-mono break-all">{escape(display_diff_value(f.get("captured_sample"), empty="(missing)"))}</td>'
                             f'<td class="{_TD_CLS} font-mono break-all">{escape(display_diff_value(f.get("ch_sample"), empty="—"))}</td>'
                             f'<td class="{_TD_CLS}">{f.get("count", 0)}/{f.get("upload_total", 0)}</td>'
+                            f'<td class="{_TD_CLS} text-xs text-gray-600">{escape(hint)}</td>'
                             f'</tr>'
                         )
                     if len(ch_diffs) > 8:
-                        detail_row += f'<tr><td colspan="5" class="text-gray-500 px-2">... 还有 {len(ch_diffs) - 8} 个字段</td></tr>'
+                        detail_row += f'<tr><td colspan="6" class="text-gray-500 px-2">... 还有 {len(ch_diffs) - 8} 个字段</td></tr>'
                     detail_row += '</tbody></table></td></tr>'
                 html += (
                     f'<tr class="border-b bg-yellow-50/40 verify-event-row" data-event-idx="{idx}">'
@@ -603,6 +612,26 @@ def build_ch_summary(data: dict) -> str:
       </div>
     </div>'''
 
+    diagnosis = data.get("ch_field_diagnosis") or {}
+    diag_summary = diagnosis.get("summary", {})
+    top_diag = diag_summary.get("top_fields", [])
+    if top_diag:
+        html += '''
+    <div class="mb-6 border border-purple-200 rounded-lg bg-purple-50/40 p-4">
+      <h4 class="font-semibold mb-2 text-purple-900">CH 落库诊断（missing_in_ch）</h4>
+      <table class="w-full text-sm">
+        <tr class="border-b bg-white"><th class="py-1 text-left">字段</th><th class="text-left">排查提示</th><th class="text-right">次数</th></tr>
+'''
+        for item in top_diag[:5]:
+            html += (
+                f'        <tr class="border-b">'
+                f'<td class="py-1 font-mono text-xs">{escape(item.get("field", ""))}</td>'
+                f'<td class="py-1 text-xs text-gray-700">{escape(item.get("hint", ""))}</td>'
+                f'<td class="py-1 text-right">{item.get("count", 0)}</td>'
+                f'</tr>\n'
+            )
+        html += '      </table>\n    </div>\n'
+
     kinds = diff_agg.get("kinds", [])
     if kinds:
         html += '<h4 class="font-semibold mb-3">差异详情（按事件种类）</h4>\n'
@@ -623,7 +652,7 @@ def build_ch_summary(data: dict) -> str:
     <div class="px-4 pb-3 overflow-x-auto">
       <table class="w-full text-sm table-fixed border-collapse mt-2">
         <colgroup>
-          <col class="w-[18%]"><col class="w-[14%]"><col class="w-[28%]"><col class="w-[28%]"><col class="w-[12%]">
+          <col class="w-[14%]"><col class="w-[10%]"><col class="w-[20%]"><col class="w-[20%]"><col class="w-[8%]"><col class="w-[28%]">
         </colgroup>
         <thead><tr class="border-b bg-white">
           <th class="{_TH_CLS}">字段</th>
@@ -631,6 +660,7 @@ def build_ch_summary(data: dict) -> str:
           <th class="{_TH_CLS}">抓包值</th>
           <th class="{_TH_CLS}">CH 值</th>
           <th class="{_TH_CLS}">次数</th>
+          <th class="{_TH_CLS}">排查提示</th>
         </tr></thead><tbody>
 '''
             for f in kind.get("fields", []):
@@ -640,6 +670,7 @@ def build_ch_summary(data: dict) -> str:
                     cap = f"{escape(cap)} <span class='text-gray-500 text-xs'>多值 ({f.get('pattern_count', 0)}种)</span>"
                 else:
                     cap = escape(cap)
+                hint = escape(f.get("hint") or f.get("suggested_action_label") or "—")
                 html += (
                     f'<tr class="border-b">'
                     f'<td class="{_TD_CLS} font-mono text-xs">{escape(f.get("field", ""))}</td>'
@@ -647,6 +678,7 @@ def build_ch_summary(data: dict) -> str:
                     f'<td class="{_TD_CLS} font-mono text-xs break-all">{cap}</td>'
                     f'<td class="{_TD_CLS} font-mono text-xs break-all">{escape(ch_val)}</td>'
                     f'<td class="{_TD_CLS}">{f.get("count", 0)}/{f.get("upload_total", 0)}</td>'
+                    f'<td class="{_TD_CLS} text-xs text-gray-700">{hint}</td>'
                     f'</tr>\n'
                 )
             html += '        </tbody></table>\n    </div>\n  </details>\n'

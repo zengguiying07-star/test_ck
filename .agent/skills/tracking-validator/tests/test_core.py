@@ -602,3 +602,144 @@ class TestChDiffSummary:
         ev = result["events"][0]
         assert ev["ch_field_diffs"]
         assert "spmpre2 抓包缺失" in ev["issues"][0]
+
+
+class TestChFieldDiagnosis:
+    """Tests for lib/ch_field_diagnosis.py storage gap diagnosis."""
+
+    def test_nested_path_mismatch(self):
+        from lib.ch_field_diagnosis import diagnose_missing_field
+
+        probes = [{
+            "extra_top_keys": ["biz"],
+            "nested_paths": ["biz.share_channel"],
+            "non_empty_columns": ["spm", "traceid"],
+        }]
+        result = diagnose_missing_field(
+            "share_channel",
+            columns={"spm", "traceid", "extra"},
+            probes=probes,
+        )
+        assert result["suggested_action"] == "fix_nested_path_or_flatten"
+        assert "biz.share_channel" in result["hint"]
+
+    def test_field_alias(self):
+        from lib.ch_field_diagnosis import diagnose_missing_field
+
+        probes = [{
+            "extra_top_keys": ["sharechannel"],
+            "nested_paths": [],
+            "non_empty_columns": ["spm"],
+        }]
+        result = diagnose_missing_field(
+            "share_channel",
+            columns={"spm", "extra"},
+            probes=probes,
+        )
+        assert result["suggested_action"] == "check_field_alias"
+        assert "sharechannel" in result["row_probe"]["similar_keys"]
+
+    def test_column_exists_but_empty(self):
+        from lib.ch_field_diagnosis import diagnose_missing_field
+
+        probes = [{
+            "extra_top_keys": [],
+            "nested_paths": [],
+            "non_empty_columns": ["spm"],
+        }]
+        result = diagnose_missing_field(
+            "share_channel",
+            columns={"spm", "share_channel", "extra"},
+            probes=probes,
+        )
+        assert result["suggested_action"] == "check_etl_column_mapping"
+        assert result["schema"]["in_column"] is True
+
+    def test_extra_systemic_drop(self):
+        from lib.ch_field_diagnosis import build_ch_field_diagnosis
+
+        ch_report = {
+            "ch_table": "kiti.zb_app_event_report_new",
+            "events": [
+                {
+                    "spm": "kiti.app.share",
+                    "action_name": 1,
+                    "status": "diff",
+                    "ch_table": "kiti.zb_app_event_report_new",
+                    "ch_probe": {
+                        "extra_top_keys": ["spm"],
+                        "nested_paths": ["spm"],
+                        "non_empty_columns": ["spm", "traceid"],
+                    },
+                    "differences": [
+                        {"field": "share_url", "status": "missing_in_ch",
+                         "captured": "https://x", "clickhouse": "(missing)"},
+                    ],
+                },
+                {
+                    "spm": "kiti.app.share",
+                    "action_name": 1,
+                    "status": "diff",
+                    "ch_table": "kiti.zb_app_event_report_new",
+                    "ch_probe": {
+                        "extra_top_keys": ["spm"],
+                        "nested_paths": ["spm"],
+                        "non_empty_columns": ["spm", "traceid"],
+                    },
+                    "differences": [
+                        {"field": "share_url", "status": "missing_in_ch",
+                         "captured": "https://y", "clickhouse": "(missing)"},
+                    ],
+                },
+            ],
+        }
+        schema = {"kiti.zb_app_event_report_new": {"spm", "traceid", "extra"}}
+        result = build_ch_field_diagnosis(ch_report, schema)
+        field = result["fields"][0]
+        assert field["field"] == "share_url"
+        assert field["suggested_action"] == "check_etl_extra_drop"
+        assert field["occurrence_count"] == 2
+
+    def test_diff_summary_merges_hint(self):
+        from lib.ch_diff_summary import build_ch_diff_by_kind
+        from lib.ch_field_diagnosis import build_ch_field_diagnosis
+
+        ch_report = {
+            "ch_table": "kiti.zb_app_event_report_new",
+            "events": [{
+                "spm": "kiti.app.share",
+                "action_name": 1,
+                "status": "diff",
+                "ch_table": "kiti.zb_app_event_report_new",
+                "ch_probe": {
+                    "extra_top_keys": [],
+                    "nested_paths": [],
+                    "non_empty_columns": ["spm"],
+                },
+                "differences": [
+                    {"field": "share_url", "status": "missing_in_ch",
+                     "captured": "https://x", "clickhouse": "(missing)"},
+                ],
+            }],
+        }
+        diagnosis = build_ch_field_diagnosis(
+            ch_report,
+            {"kiti.zb_app_event_report_new": {"spm", "extra"}},
+        )
+        diff = build_ch_diff_by_kind(ch_report, field_diagnosis=diagnosis)
+        field = diff["kinds"][0]["fields"][0]
+        assert field["field"] == "share_url"
+        assert field.get("hint")
+        assert field.get("suggested_action")
+
+    def test_build_ch_probe(self):
+        from lib.ch_field_diagnosis import build_ch_probe
+
+        probe = build_ch_probe({
+            "spm": "kiti.app.page",
+            "traceId": "abc",
+            "extra": '{"shareChannel":"wechat","biz":{"share_channel":"wechat"}}',
+        })
+        assert "sharechannel" in probe["extra_top_keys"]
+        assert "biz.share_channel" in probe["nested_paths"]
+        assert "spm" in probe["non_empty_columns"]

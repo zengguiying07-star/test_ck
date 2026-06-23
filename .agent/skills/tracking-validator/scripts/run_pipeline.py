@@ -429,6 +429,62 @@ def main():
 
         ch_success, _ = run_stage(4, "ClickHouse validation", ch_cmd)
 
+    # Stage 4.5: CH field diagnosis + diff rollup
+    ch_data = None
+    ch_field_diagnosis = None
+    ch_diff_by_kind = None
+    ch_diff_path = reports_dir / "ch_diff_by_kind.json"
+    ch_field_diagnosis_path = reports_dir / "ch_field_diagnosis.json"
+    if ch_output.exists():
+        try:
+            with open(ch_output) as f:
+                ch_data = json.load(f)
+        except (json.JSONDecodeError, OSError) as exc:
+            print(f"\n[ch-diagnosis] WARNING: failed to load CH report: {exc}")
+
+    if ch_data and not args.skip_ch:
+        try:
+            from lib.ch_diff_summary import build_ch_diff_by_kind
+            from lib.ch_field_diagnosis import build_ch_field_diagnosis
+            from lib.ch_schema import fetch_table_columns
+            from validate_clickhouse import ClickHouseClient
+
+            schema_by_table: dict[str, set[str]] = {}
+            if ensure_ssh_tunnel(local_port=int(os.environ.get("CH_HTTP_PORT", "8123"))):
+                ch_client = ClickHouseClient(
+                    host="127.0.0.1",
+                    port=os.environ.get("CH_HTTP_PORT", "8123"),
+                    user=os.environ.get("CH_USER", "default"),
+                    password=os.environ.get("CH_PASS", ""),
+                )
+                for tbl in {ch_data.get("ch_table"), ch_data.get("ch_table_tech")} - {None, ""}:
+                    try:
+                        schema_by_table[tbl] = fetch_table_columns(ch_client, tbl)
+                        print(f"[ch-diagnosis] schema {tbl}: {len(schema_by_table[tbl])} columns")
+                    except Exception as exc:
+                        print(f"[ch-diagnosis] WARNING: schema fetch failed for {tbl}: {exc}")
+
+            ch_field_diagnosis = build_ch_field_diagnosis(ch_data, schema_by_table)
+            with open(ch_field_diagnosis_path, "w") as f:
+                json.dump(ch_field_diagnosis, f, ensure_ascii=False, indent=2)
+
+            ch_diff_by_kind = build_ch_diff_by_kind(ch_data, field_diagnosis=ch_field_diagnosis)
+            with open(ch_diff_path, "w") as f:
+                json.dump(ch_diff_by_kind, f, ensure_ascii=False, indent=2)
+
+            diagnosed = ch_field_diagnosis.get("summary", {}).get("fields_diagnosed", 0)
+            print(f"[ch-diagnosis] {diagnosed} missing_in_ch fields diagnosed → {ch_field_diagnosis_path}")
+        except Exception as exc:
+            print(f"\n[ch-diagnosis] WARNING: failed to build field diagnosis: {exc}")
+            if ch_data:
+                try:
+                    from lib.ch_diff_summary import build_ch_diff_by_kind
+                    ch_diff_by_kind = build_ch_diff_by_kind(ch_data)
+                    with open(ch_diff_path, "w") as f:
+                        json.dump(ch_diff_by_kind, f, ensure_ascii=False, indent=2)
+                except Exception as inner_exc:
+                    print(f"[ch-diagnosis] WARNING: ch_diff_by_kind fallback failed: {inner_exc}")
+
     # Stage 5: Enhanced checks
     if not args.skip_checks:
         checks_cmd = [
@@ -445,17 +501,10 @@ def main():
     # Build verified events summary (kind-level rollup for report generator)
     verified_events_summary = None
     verified_events_path = reports_dir / "verified_events_summary.json"
-    ch_diff_by_kind = None
-    ch_diff_path = reports_dir / "ch_diff_by_kind.json"
     if doc_coverage_summary:
         try:
             from lib.event_verification import build_event_verification_matrix
-            from lib.ch_diff_summary import build_ch_diff_by_kind
 
-            ch_data = None
-            if ch_output.exists():
-                with open(ch_output) as f:
-                    ch_data = json.load(f)
             compare_data = None
             if compare_output and compare_output.exists():
                 with open(compare_output) as f:
@@ -466,8 +515,9 @@ def main():
                 with open(integrity_path) as f:
                     integrity_data = json.load(f)
 
-            if ch_data:
-                ch_diff_by_kind = build_ch_diff_by_kind(ch_data)
+            if ch_diff_by_kind is None and ch_data:
+                from lib.ch_diff_summary import build_ch_diff_by_kind
+                ch_diff_by_kind = build_ch_diff_by_kind(ch_data, field_diagnosis=ch_field_diagnosis)
                 with open(ch_diff_path, "w") as f:
                     json.dump(ch_diff_by_kind, f, ensure_ascii=False, indent=2)
 
@@ -476,8 +526,11 @@ def main():
                 ch_report=ch_data,
                 compare=compare_data,
                 integrity=integrity_data,
+                field_diagnosis=ch_field_diagnosis,
                 platform_mode=args.platform,
             )
+            if ch_field_diagnosis:
+                verified_events_summary["ch_field_diagnosis"] = ch_field_diagnosis
             with open(verified_events_path, "w") as f:
                 json.dump(verified_events_summary, f, ensure_ascii=False, indent=2)
             s = verified_events_summary["summary"]
@@ -545,11 +598,13 @@ def main():
             "doc_coverage": _rel(doc_coverage_path),
             "verified_events": _rel(verified_events_path),
             "ch_diff_by_kind": _rel(ch_diff_path),
+            "ch_field_diagnosis": _rel(ch_field_diagnosis_path),
         },
         "checks_summary": checks_summary,
         "capture_coverage": coverage_info,
         "doc_coverage_summary": doc_coverage_summary,
         "verified_events_summary": verified_events_summary,
+        "ch_field_diagnosis": ch_field_diagnosis,
         "include_tech": args.include_tech,
         "pipeline_info": {
             "skip_ch": args.skip_ch,

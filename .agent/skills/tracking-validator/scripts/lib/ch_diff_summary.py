@@ -64,11 +64,16 @@ def build_ch_diff_by_kind(
     ch_report: dict | None,
     *,
     ch_ignore_fields: set[str] | frozenset[str] | None = None,
+    field_diagnosis: dict | None = None,
 ) -> dict:
     """Roll up per-upload CH diffs to spm+action kind level."""
     ignore = frozenset(ch_ignore_fields or DEFAULT_CH_IGNORE_FIELDS)
     if not ch_report:
         return {"summary": {}, "kinds": []}
+
+    from lib.ch_field_diagnosis import diagnosis_by_field
+
+    diag_index = diagnosis_by_field(field_diagnosis)
 
     kind_uploads: dict[str, list[dict]] = defaultdict(list)
     for ev in ch_report.get("events", []):
@@ -120,7 +125,7 @@ def build_ch_diff_by_kind(
             total_count = sum(p["count"] for p in patterns)
             primary = patterns[0]
             multi_value = len(patterns) > 1
-            fields_out.append({
+            field_entry = {
                 "field": field,
                 "status": primary["status"],
                 "status_label": primary["status_label"],
@@ -130,7 +135,15 @@ def build_ch_diff_by_kind(
                 "upload_total": upload_total,
                 "multi_value": multi_value,
                 "pattern_count": len(patterns),
-            })
+            }
+            if primary["status"] == "missing_in_ch":
+                diag = diag_index.get(field)
+                if diag:
+                    field_entry["hint"] = diag.get("hint")
+                    field_entry["suggested_action"] = diag.get("suggested_action")
+                    field_entry["suggested_action_label"] = diag.get("suggested_action_label")
+                    field_entry["expected_storage"] = diag.get("schema", {}).get("expected_storage")
+            fields_out.append(field_entry)
             field_counter[field] += total_count
 
         if not fields_out:

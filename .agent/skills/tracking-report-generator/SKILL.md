@@ -126,6 +126,7 @@ python3 .agent/skills/tracking-report-generator/scripts/generate_report.py \
     "reliability": "reports/reliability_report.json",
     "verified_events": "reports/verified_events_summary.json",
     "ch_diff_by_kind": "reports/ch_diff_by_kind.json",
+    "ch_field_diagnosis": "reports/ch_field_diagnosis.json",
     ...
   },
   "verified_events_summary": { "summary": {...}, "events": [...] },

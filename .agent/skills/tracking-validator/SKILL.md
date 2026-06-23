@@ -179,7 +179,38 @@ python3 validate_clickhouse.py --input capture.ndjson \
 |------|----------|----------|
 | 全部 `not_found_in_ch` | 写入延迟或表名不对 | 加 `--wait-before-query 60` |
 | 技术事件 `not_found` | 未配 `CH_TABLE_TECH` | 设置 `CH_TABLE_TECH` 或 `--exclude-events` |
-| 某字段 `missing_in_ch` | ETL 丢弃或字段映射 | `--ignore-fields` 排除 |
+| 某字段 `missing_in_ch` | ETL 丢弃、字段映射或 extra 嵌套路径不一致 | 查看 `reports/ch_field_diagnosis.json` 自动诊断；确认后可用 `--ignore-fields` 排除 |
+
+### 4.6 CH 字段落库诊断（自动）
+
+`run_pipeline.py` 在 CH 对账完成后自动执行字段落库诊断，无需额外命令。
+
+**产物**：
+
+| 文件 | 说明 |
+|------|------|
+| `reports/ch_field_diagnosis.json` | 按字段聚合的 `missing_in_ch` 诊断专报 |
+| `reports/ch_diff_by_kind.json` | 差异汇总（含 `hint` / `suggested_action`） |
+| `report_bundle.json` → `ch_field_diagnosis` | 报告生成器消费入口 |
+
+**诊断逻辑**（`lib/ch_field_diagnosis.py`）：
+
+1. 查询 CK 表结构（`system.columns`），判断字段应为**独立列**还是 **extra**
+2. 读取对账时附带的 `ch_probe`（extra 顶层键、嵌套路径、非空列）
+3. 输出 `hint` + `suggested_action`（如 `check_etl_extra_drop`、`fix_nested_path_or_flatten`、`check_field_alias`）
+
+**`suggested_action` 跟进清单**：
+
+| action | 含义 | 人工动作 |
+|--------|------|----------|
+| `check_etl_column_mapping` | 表有列但未写入 | 查 ETL 列映射与入库任务 |
+| `check_etl_extra_drop` | extra 系统性缺失 | 查 ETL 是否过滤该业务字段 |
+| `fix_nested_path_or_flatten` | extra 嵌套路径不一致 | 对齐抓包展平规则或 ETL 路径 |
+| `check_field_alias` | 字段别名不一致 | 核对 camelCase/snake_case 映射 |
+| `check_etl_filter_rules` | 部分行缺失 | 查条件写入/过滤规则 |
+| `add_to_ignore_fields` | 预期差异 | 加入 `--ignore-fields` |
+
+详细手册见 [`references/ch-field-diagnosis.md`](references/ch-field-diagnosis.md)。
 
 ---
 
